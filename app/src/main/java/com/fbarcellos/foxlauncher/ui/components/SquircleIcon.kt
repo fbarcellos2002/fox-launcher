@@ -1,25 +1,33 @@
 package com.fbarcellos.foxlauncher.ui.components
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,14 +35,25 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
 import com.fbarcellos.foxlauncher.data.model.AppInfo
-import com.fbarcellos.foxlauncher.data.model.FolderItem
+import com.fbarcellos.foxlauncher.data.model.BadgeStyle
+import com.fbarcellos.foxlauncher.ui.theme.FoxOrange
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Superelipse (Squircle) inspirada nos ícones da Samsung One UI.
@@ -55,47 +74,237 @@ fun SquircleAppIcon(
     app: AppInfo,
     iconCache: IconMemoryCache,
     size: Dp = 54.dp,
+    themed: Boolean = false,
+    iconPackVersion: Int = 0,
+    badgeCount: Int = 0,
+    badgeStyle: BadgeStyle = BadgeStyle.OFF,
     modifier: Modifier = Modifier,
 ) {
+    val bgArgb = MaterialTheme.colorScheme.primaryContainer.toArgb()
+    val fgArgb = MaterialTheme.colorScheme.onPrimaryContainer.toArgb()
+
     val iconBitmap: ImageBitmap? by produceState(
-        initialValue = iconCache.getCached(app.componentKey),
+        initialValue = iconCache.getCached(
+            componentKey = app.componentKey,
+            themed = themed,
+            bgArgb = bgArgb,
+            fgArgb = fgArgb,
+            packVersion = iconPackVersion,
+        ),
         key1 = app.componentKey,
+        key2 = "$themed:$bgArgb:$fgArgb:$iconPackVersion",
     ) {
-        if (value == null) {
-            value = iconCache.loadIcon(
-                componentKey = app.componentKey,
-                packageName = app.packageName,
-                activityName = app.activityName,
-            )
-        }
+        val cached = iconCache.getCached(
+            componentKey = app.componentKey,
+            themed = themed,
+            bgArgb = bgArgb,
+            fgArgb = fgArgb,
+            packVersion = iconPackVersion,
+        )
+        value = cached ?: iconCache.loadIcon(
+            componentKey = app.componentKey,
+            packageName = app.packageName,
+            activityName = app.activityName,
+            themed = themed,
+            bgArgb = bgArgb,
+            fgArgb = fgArgb,
+            packVersion = iconPackVersion,
+        )
     }
 
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(SquircleShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        val bitmap = iconBitmap
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap,
-                contentDescription = app.label,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+    Box(modifier = modifier.size(size)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(SquircleShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            val bitmap = iconBitmap
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = app.label,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Text(
+                    text = app.label.take(1).uppercase(),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        NotificationBadge(
+            count = badgeCount,
+            style = badgeStyle,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = 3.dp, y = (-3).dp),
+        )
+    }
+}
+
+@Composable
+fun NotificationBadge(
+    count: Int,
+    style: BadgeStyle,
+    modifier: Modifier = Modifier,
+) {
+    if (count <= 0 || style == BadgeStyle.OFF) return
+
+    when (style) {
+        BadgeStyle.OFF -> Unit
+        BadgeStyle.DOT -> {
+            Box(
+                modifier = modifier
+                    .size(11.dp)
+                    .clip(CircleShape)
+                    .background(FoxOrange)
+                    .border(1.5.dp, Color.White, CircleShape),
             )
-        } else {
-            Text(
-                text = app.label.take(1).uppercase(),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        }
+
+        BadgeStyle.COUNT -> {
+            val label = if (count > 99) "99+" else count.toString()
+            Box(
+                modifier = modifier
+                    .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(FoxOrange)
+                    .border(1.2.dp, Color.White, RoundedCornerShape(50))
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    lineHeight = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * Gesto inteligente unificado:
+ * - Toque curto -> onClick
+ * - Deslizar imediato -> não consome (deixa LazyVerticalGrid / HorizontalPager rolar liso!)
+ * - Segurar ~380ms e soltar sem arrastar -> onLongClick (menu de atalhos/ações)
+ * - Segurar ~380ms e arrastar -> inicia Drag-and-Drop contínuo com posição em coordenadas da janela!
+ */
+@Composable
+fun Modifier.draggableTileGesture(
+    key: Any,
+    dragEnabled: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onDragStart: (Offset) -> Unit = {},
+    onDragMove: (Offset) -> Unit = {},
+    onDragEnd: () -> Unit = {},
+    onDragCancel: () -> Unit = {},
+): Modifier {
+    val haptic = LocalHapticFeedback.current
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnLongClick by rememberUpdatedState(onLongClick)
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDragMove by rememberUpdatedState(onDragMove)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+    val currentOnDragCancel by rememberUpdatedState(onDragCancel)
+    val currentDragEnabled by rememberUpdatedState(dragEnabled)
+
+    var itemTopLeftInRoot by remember { mutableStateOf(Offset.Zero) }
+
+    return this
+        .onGloballyPositioned { coords ->
+            itemTopLeftInRoot = coords.positionInRoot()
+        }
+        .pointerInput(key) {
+            val touchSlop = viewConfiguration.touchSlop
+            val longPressMs = 360L
+
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val pointerId = down.id
+                val downPos = down.position
+                var movedBeforeLongPress = false
+                var upBeforeLongPress = false
+
+                // Fase 1: aguarda tempo de toque longo ou toque curto / scroll
+                withTimeoutOrNull(longPressMs) {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        if (!change.pressed) {
+                            upBeforeLongPress = true
+                            break
+                        }
+                        if ((change.position - downPos).getDistance() > touchSlop) {
+                            movedBeforeLongPress = true
+                            break
+                        }
+                    }
+                }
+
+                if (upBeforeLongPress) {
+                    if (!movedBeforeLongPress) {
+                        currentOnClick()
+                    }
+                    return@awaitEachGesture
+                }
+                if (movedBeforeLongPress) {
+                    // Usuário estava rolando lista/pager: não interfere!
+                    return@awaitEachGesture
+                }
+
+                // Fase 2: toque longo atingido!
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+
+                if (!currentDragEnabled) {
+                    currentOnLongClick()
+                    return@awaitEachGesture
+                }
+
+                var startedDragging = false
+                var dragAnchor = downPos
+
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    val change = event.changes.firstOrNull { it.id == pointerId }
+                    if (change == null) {
+                        if (startedDragging) currentOnDragCancel()
+                        break
+                    }
+
+                    if (!change.pressed) {
+                        change.consume()
+                        if (startedDragging) {
+                            currentOnDragEnd()
+                        } else {
+                            currentOnLongClick()
+                        }
+                        break
+                    }
+
+                    val dist = (change.position - dragAnchor).getDistance()
+                    if (!startedDragging && dist > touchSlop * 1.25f) {
+                        startedDragging = true
+                        change.consume()
+                        currentOnDragStart(itemTopLeftInRoot + change.position)
+                    } else if (startedDragging) {
+                        change.consume()
+                        currentOnDragMove(itemTopLeftInRoot + change.position)
+                    }
+                }
+            }
+        }
+}
+
 @Composable
 fun AppIconTile(
     app: AppInfo,
@@ -106,6 +315,15 @@ fun AppIconTile(
     iconSize: Dp = 54.dp,
     showLabel: Boolean = true,
     onWallpaper: Boolean = false,
+    themed: Boolean = false,
+    iconPackVersion: Int = 0,
+    badgeCount: Int = 0,
+    badgeStyle: BadgeStyle = BadgeStyle.OFF,
+    dragEnabled: Boolean = false,
+    onDragStart: (Offset) -> Unit = {},
+    onDragMove: (Offset) -> Unit = {},
+    onDragEnd: () -> Unit = {},
+    onDragCancel: () -> Unit = {},
 ) {
     val labelColor = if (onWallpaper) Color.White else MaterialTheme.colorScheme.onSurface
     val labelStyle = MaterialTheme.typography.labelSmall.let { base ->
@@ -125,20 +343,31 @@ fun AppIconTile(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .combinedClickable(
+            .draggableTileGesture(
+                key = app.componentKey,
+                dragEnabled = dragEnabled,
                 onClick = onClick,
                 onLongClick = onLongClick,
+                onDragStart = onDragStart,
+                onDragMove = onDragMove,
+                onDragEnd = onDragEnd,
+                onDragCancel = onDragCancel,
             )
-            .padding(vertical = 6.dp, horizontal = 4.dp),
+            .padding(vertical = 4.dp, horizontal = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
         SquircleAppIcon(
             app = app,
             iconCache = iconCache,
             size = iconSize,
+            themed = themed,
+            iconPackVersion = iconPackVersion,
+            badgeCount = badgeCount,
+            badgeStyle = badgeStyle,
         )
         if (showLabel) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = app.label,
                 style = labelStyle,
@@ -151,10 +380,10 @@ fun AppIconTile(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FolderIconTile(
-    folder: FolderItem,
+    folderId: String,
+    folderName: String,
     apps: List<AppInfo>,
     iconCache: IconMemoryCache,
     onClick: () -> Unit,
@@ -162,53 +391,93 @@ fun FolderIconTile(
     modifier: Modifier = Modifier,
     iconSize: Dp = 54.dp,
     showLabel: Boolean = true,
+    onWallpaper: Boolean = true,
+    themed: Boolean = false,
+    iconPackVersion: Int = 0,
+    badgeCount: Int = 0,
+    badgeStyle: BadgeStyle = BadgeStyle.OFF,
+    dragEnabled: Boolean = false,
+    onDragStart: (Offset) -> Unit = {},
+    onDragMove: (Offset) -> Unit = {},
+    onDragEnd: () -> Unit = {},
+    onDragCancel: () -> Unit = {},
 ) {
     val previewApps = apps.take(4)
+    val labelColor = if (onWallpaper) Color.White else MaterialTheme.colorScheme.onSurface
+    val folderBg = if (onWallpaper) {
+        Color.White.copy(alpha = 0.22f)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+    }
 
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .combinedClickable(
+            .draggableTileGesture(
+                key = folderId,
+                dragEnabled = dragEnabled,
                 onClick = onClick,
                 onLongClick = onLongClick,
+                onDragStart = onDragStart,
+                onDragMove = onDragMove,
+                onDragEnd = onDragEnd,
+                onDragCancel = onDragCancel,
             )
-            .padding(vertical = 6.dp, horizontal = 4.dp),
+            .padding(vertical = 4.dp, horizontal = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(iconSize)
-                .clip(SquircleShape)
-                .background(Color.White.copy(alpha = 0.22f))
-                .padding(7.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+        Box(modifier = Modifier.size(iconSize)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(SquircleShape)
+                    .background(folderBg)
+                    .padding(7.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    MiniFolderSlot(previewApps.getOrNull(0), iconCache)
-                    MiniFolderSlot(previewApps.getOrNull(1), iconCache)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    MiniFolderSlot(previewApps.getOrNull(2), iconCache)
-                    MiniFolderSlot(previewApps.getOrNull(3), iconCache)
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        MiniFolderSlot(previewApps.getOrNull(0), iconCache, themed, iconPackVersion)
+                        MiniFolderSlot(previewApps.getOrNull(1), iconCache, themed, iconPackVersion)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        MiniFolderSlot(previewApps.getOrNull(2), iconCache, themed, iconPackVersion)
+                        MiniFolderSlot(previewApps.getOrNull(3), iconCache, themed, iconPackVersion)
+                    }
                 }
             }
+
+            NotificationBadge(
+                count = badgeCount,
+                style = badgeStyle,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 3.dp, y = (-3).dp),
+            )
         }
+
         if (showLabel) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             Text(
-                text = folder.name,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    shadow = Shadow(
-                        color = Color.Black.copy(alpha = 0.65f),
-                        offset = Offset(0f, 1.5f),
-                        blurRadius = 4f,
-                    ),
-                ),
-                color = Color.White,
+                text = folderName,
+                style = MaterialTheme.typography.labelSmall.let { base ->
+                    if (onWallpaper) {
+                        base.copy(
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.65f),
+                                offset = Offset(0f, 1.5f),
+                                blurRadius = 4f,
+                            ),
+                        )
+                    } else {
+                        base
+                    }
+                },
+                color = labelColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
@@ -221,12 +490,16 @@ fun FolderIconTile(
 private fun MiniFolderSlot(
     app: AppInfo?,
     iconCache: IconMemoryCache,
+    themed: Boolean,
+    iconPackVersion: Int,
 ) {
     if (app != null) {
         SquircleAppIcon(
             app = app,
             iconCache = iconCache,
             size = 18.dp,
+            themed = themed,
+            iconPackVersion = iconPackVersion,
         )
     } else {
         Spacer(modifier = Modifier.size(18.dp))

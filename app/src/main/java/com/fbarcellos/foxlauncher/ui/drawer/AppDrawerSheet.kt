@@ -1,6 +1,7 @@
 package com.fbarcellos.foxlauncher.ui.drawer
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,212 +22,558 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
 import com.fbarcellos.foxlauncher.data.model.AppInfo
+import com.fbarcellos.foxlauncher.data.model.DrawerFolder
 import com.fbarcellos.foxlauncher.data.model.DrawerMode
+import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
 import com.fbarcellos.foxlauncher.data.model.LauncherSettings
+import com.fbarcellos.foxlauncher.data.model.SearchBarPosition
 import com.fbarcellos.foxlauncher.ui.components.AppIconTile
+import com.fbarcellos.foxlauncher.ui.components.FolderIconTile
 import com.fbarcellos.foxlauncher.ui.theme.FoxOrange
+import kotlinx.coroutines.launch
+import java.text.Normalizer
+
+@Immutable
+sealed interface DrawerEntry {
+    val entryId: String
+    val sortLabel: String
+
+    data class FolderEntry(val folder: DrawerFolder, val apps: List<AppInfo>) : DrawerEntry {
+        override val entryId: String get() = "folder:${folder.id}"
+        override val sortLabel: String get() = folder.name
+    }
+
+    data class AppEntry(val app: AppInfo) : DrawerEntry {
+        override val entryId: String get() = "app:${app.componentKey}"
+        override val sortLabel: String get() = app.label
+    }
+}
+
+private val ALPHABET_LETTERS = listOf('#') + ('A'..'Z').toList()
+
+private fun firstBucketLetter(label: String): Char {
+    val normalized = Normalizer.normalize(label.trim(), Normalizer.Form.NFD)
+        .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+    val ch = normalized.firstOrNull()?.uppercaseChar() ?: '#'
+    return if (ch in 'A'..'Z') ch else '#'
+}
 
 @Composable
 fun AppDrawerSheet(
-    apps: List<AppInfo>,
+    entries: List<DrawerEntry>,
+    allVisibleApps: List<AppInfo>,
     settings: LauncherSettings,
     iconCache: IconMemoryCache,
+    iconPackVersion: Int,
+    badgeCounts: Map<String, Int>,
     hasUpdateAvailable: Boolean,
+    isDraggingToHome: Boolean,
     onAppClick: (AppInfo) -> Unit,
     onAppLongClick: (AppInfo) -> Unit,
+    onFolderClick: (DrawerFolder) -> Unit,
+    onFolderLongClick: (DrawerFolder) -> Unit,
+    onStartDragAppToHome: (AppInfo, Offset) -> Unit,
+    onDragMoveToHome: (Offset) -> Unit,
+    onDragEndToHome: () -> Unit,
+    onDragCancelToHome: () -> Unit,
+    onSortModeSelect: (DrawerSortMode) -> Unit,
+    onCreateDrawerFolder: (String) -> Unit,
     onSettingsClick: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var showNewFolderDialog by remember { mutableStateOf(false) }
+    var newFolderDraft by remember { mutableStateOf("") }
+    var activeLetterBubble by remember { mutableStateOf<Char?>(null) }
 
-    val filteredApps = remember(apps, searchQuery) {
+    val gridState = rememberLazyGridState()
+    val coroutineScope = rememberCoroutineScope()
+
+    val searchFilteredApps = remember(allVisibleApps, searchQuery) {
         val trimmed = searchQuery.trim()
         if (trimmed.isEmpty()) {
-            apps
+            emptyList()
         } else {
-            apps.filter {
+            allVisibleApps.filter {
                 it.label.contains(trimmed, ignoreCase = true) ||
                     it.packageName.contains(trimmed, ignoreCase = true)
             }
         }
     }
 
-    val scrimAlpha = if (settings.enableBlur) 0.56f else 0.84f
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background.copy(alpha = scrimAlpha))
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-            .padding(horizontal = 16.dp),
-    ) {
-        // Alça superior estilo One UI (arrastar para baixo fecha a gaveta)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .pointerInput(Unit) {
-                    var totalDrag = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { totalDrag = 0f },
-                        onVerticalDrag = { _, dragAmount ->
-                            totalDrag += dragAmount
-                            if (totalDrag > 90f) {
-                                onDismiss()
-                                totalDrag = 0f
-                            }
-                        },
-                    )
+    // Mapeia cada letra A-Z para o primeiro índice correspondente na lista da gaveta
+    val letterIndexMap = remember(entries) {
+        val map = LinkedHashMap<Char, Int>()
+        entries.forEachIndexed { index, entry ->
+            if (entry is DrawerEntry.AppEntry) {
+                val bucket = firstBucketLetter(entry.app.label)
+                if (!map.containsKey(bucket)) {
+                    map[bucket] = index
                 }
-                .padding(top = 8.dp, bottom = 10.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(42.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)),
-            )
+            }
         }
+        map
+    }
 
+    val scrimAlpha = if (settings.enableBlur) 0.58f else 0.86f
+    val showAlphaBar = settings.drawerMode == DrawerMode.VERTICAL &&
+        settings.drawerSortMode == DrawerSortMode.ALPHABETICAL &&
+        settings.showAlphabetIndex &&
+        searchQuery.isBlank() &&
+        entries.isNotEmpty()
+
+    val searchBarBlock: @Composable () -> Unit = {
         DrawerSearchBar(
             query = searchQuery,
+            sortMode = settings.drawerSortMode,
             onQueryChange = { searchQuery = it },
             onSearchSubmit = {
-                filteredApps.firstOrNull()?.let { first ->
-                    onAppClick(first)
-                }
+                searchFilteredApps.firstOrNull()?.let { first -> onAppClick(first) }
+            },
+            onSortModeSelect = onSortModeSelect,
+            onCreateDrawerFolder = {
+                newFolderDraft = ""
+                showNewFolderDialog = true
             },
             hasUpdateAvailable = hasUpdateAvailable,
             onSettingsClick = onSettingsClick,
         )
+    }
 
-        Spacer(modifier = Modifier.height(14.dp))
+    // Quando o usuário arrasta um app da gaveta para a Home, deixamos a gaveta invisível (alpha = 0f)
+    // sem removê-la da composição, mantendo o gesto de arrasto vivo até soltar o dedo!
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .alpha(if (isDraggingToHome) 0f else 1f),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background.copy(alpha = scrimAlpha))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 14.dp),
+        ) {
+            // Alça superior (arrastar para baixo fecha a gaveta)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        var totalDrag = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { totalDrag = 0f },
+                            onVerticalDrag = { _, dragAmount ->
+                                totalDrag += dragAmount
+                                if (totalDrag > 90f) {
+                                    onDismiss()
+                                    totalDrag = 0f
+                                }
+                            },
+                        )
+                    }
+                    .padding(top = 8.dp, bottom = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(42.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)),
+                )
+            }
 
-        if (filteredApps.isEmpty()) {
+            if (settings.searchBarPosition == SearchBarPosition.TOP) {
+                searchBarBlock()
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            // Conteúdo principal da gaveta
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = if (searchQuery.isBlank()) "Nenhum aplicativo encontrado" else "Nenhum app corresponde a \"$searchQuery\"",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                if (searchQuery.isNotBlank()) {
+                    if (searchFilteredApps.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Nenhum app corresponde a \"$searchQuery\"",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(settings.gridColumns),
+                            contentPadding = PaddingValues(top = 6.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(searchFilteredApps, key = { it.componentKey }) { app ->
+                                AppIconTile(
+                                    app = app,
+                                    iconCache = iconCache,
+                                    onClick = { onAppClick(app) },
+                                    onLongClick = { onAppLongClick(app) },
+                                    iconSize = if (settings.gridColumns >= 5) 48.dp else 54.dp,
+                                    showLabel = true,
+                                    onWallpaper = false,
+                                    iconPackVersion = iconPackVersion,
+                                    badgeCount = badgeCounts[app.packageName] ?: 0,
+                                    badgeStyle = settings.badgeStyle,
+                                    dragEnabled = true,
+                                    onDragStart = { pos -> onStartDragAppToHome(app, pos) },
+                                    onDragMove = onDragMoveToHome,
+                                    onDragEnd = onDragEndToHome,
+                                    onDragCancel = onDragCancelToHome,
+                                )
+                            }
+                        }
+                    }
+                } else if (entries.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Nenhum aplicativo encontrado",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else if (settings.drawerMode == DrawerMode.VERTICAL) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(settings.gridColumns),
+                            contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        ) {
+                            items(entries, key = { it.entryId }) { entry ->
+                                DrawerEntryTile(
+                                    entry = entry,
+                                    settings = settings,
+                                    iconCache = iconCache,
+                                    iconPackVersion = iconPackVersion,
+                                    badgeCounts = badgeCounts,
+                                    onAppClick = onAppClick,
+                                    onAppLongClick = onAppLongClick,
+                                    onFolderClick = onFolderClick,
+                                    onFolderLongClick = onFolderLongClick,
+                                    onStartDragAppToHome = onStartDragAppToHome,
+                                    onDragMoveToHome = onDragMoveToHome,
+                                    onDragEndToHome = onDragEndToHome,
+                                    onDragCancelToHome = onDragCancelToHome,
+                                )
+                            }
+                        }
+
+                        // Barra lateral alfabética A–Z estilo One UI
+                        if (showAlphaBar) {
+                            AlphabetFastScrollBar(
+                                availableLetters = letterIndexMap.keys,
+                                activeLetter = activeLetterBubble,
+                                onSelectLetter = { letter ->
+                                    activeLetterBubble = letter
+                                    val target = letterIndexMap[letter]
+                                        ?: letterIndexMap.entries.firstOrNull { it.key >= letter }?.value
+                                    if (target != null) {
+                                        coroutineScope.launch { gridState.scrollToItem(target) }
+                                    }
+                                },
+                                onRelease = { activeLetterBubble = null },
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(vertical = 8.dp),
+                            )
+                        }
+                    }
+
+                    // Bolha flutuante da letra ativa ao deslizar na barra A–Z
+                    activeLetterBubble?.let { letter ->
+                        Surface(
+                            shape = CircleShape,
+                            color = FoxOrange,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 44.dp)
+                                .size(56.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = letter.toString(),
+                                    color = Color.White,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    // Modo Horizontal Paginado estilo Samsung One UI Home
+                    val pageSize = (settings.gridColumns * settings.drawerRows).coerceAtLeast(12)
+                    val pages = remember(entries, pageSize) { entries.chunked(pageSize) }
+                    val pagerState = rememberPagerState(pageCount = { pages.size.coerceAtLeast(1) })
+
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                        ) { pageIndex ->
+                            val pageEntries = pages.getOrElse(pageIndex) { emptyList() }
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(settings.gridColumns),
+                                contentPadding = PaddingValues(top = 4.dp, bottom = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                userScrollEnabled = false,
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                items(pageEntries, key = { it.entryId }) { entry ->
+                                    DrawerEntryTile(
+                                        entry = entry,
+                                        settings = settings,
+                                        iconCache = iconCache,
+                                        iconPackVersion = iconPackVersion,
+                                        badgeCounts = badgeCounts,
+                                        onAppClick = onAppClick,
+                                        onAppLongClick = onAppLongClick,
+                                        onFolderClick = onFolderClick,
+                                        onFolderLongClick = onFolderLongClick,
+                                        onStartDragAppToHome = onStartDragAppToHome,
+                                        onDragMoveToHome = onDragMoveToHome,
+                                        onDragEndToHome = onDragEndToHome,
+                                        onDragCancelToHome = onDragCancelToHome,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (pages.size > 1) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                repeat(pages.size) { index ->
+                                    val active = pagerState.currentPage == index
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(horizontal = 4.dp)
+                                            .size(if (active) 8.dp else 6.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (active) FoxOrange else Color.White.copy(alpha = 0.35f),
+                                            ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Barra de busca no rodapé (padrão One UI 6/7 para uso com uma mão)
+            if (settings.searchBarPosition == SearchBarPosition.BOTTOM) {
+                Spacer(modifier = Modifier.height(8.dp))
+                searchBarBlock()
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+        }
+    }
+
+    if (showNewFolderDialog) {
+        AlertDialog(
+            onDismissRequest = { showNewFolderDialog = false },
+            title = { Text("Nova pasta na gaveta") },
+            text = {
+                OutlinedTextField(
+                    value = newFolderDraft,
+                    onValueChange = { newFolderDraft = it },
+                    singleLine = true,
+                    placeholder = { Text("Ex.: Google, Bancos, Jogos") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onCreateDrawerFolder(newFolderDraft.ifBlank { "Pasta" })
+                        showNewFolderDialog = false
+                    },
+                ) {
+                    Text("Criar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewFolderDialog = false }) { Text("Cancelar") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun DrawerEntryTile(
+    entry: DrawerEntry,
+    settings: LauncherSettings,
+    iconCache: IconMemoryCache,
+    iconPackVersion: Int,
+    badgeCounts: Map<String, Int>,
+    onAppClick: (AppInfo) -> Unit,
+    onAppLongClick: (AppInfo) -> Unit,
+    onFolderClick: (DrawerFolder) -> Unit,
+    onFolderLongClick: (DrawerFolder) -> Unit,
+    onStartDragAppToHome: (AppInfo, Offset) -> Unit,
+    onDragMoveToHome: (Offset) -> Unit,
+    onDragEndToHome: () -> Unit,
+    onDragCancelToHome: () -> Unit,
+) {
+    val iconSize = if (settings.gridColumns >= 5) 48.dp else 54.dp
+
+    when (entry) {
+        is DrawerEntry.AppEntry -> {
+            AppIconTile(
+                app = entry.app,
+                iconCache = iconCache,
+                onClick = { onAppClick(entry.app) },
+                onLongClick = { onAppLongClick(entry.app) },
+                iconSize = iconSize,
+                showLabel = true,
+                onWallpaper = false,
+                iconPackVersion = iconPackVersion,
+                badgeCount = badgeCounts[entry.app.packageName] ?: 0,
+                badgeStyle = settings.badgeStyle,
+                dragEnabled = true,
+                onDragStart = { pos -> onStartDragAppToHome(entry.app, pos) },
+                onDragMove = onDragMoveToHome,
+                onDragEnd = onDragEndToHome,
+                onDragCancel = onDragCancelToHome,
+            )
+        }
+
+        is DrawerEntry.FolderEntry -> {
+            val totalBadges = entry.apps.sumOf { badgeCounts[it.packageName] ?: 0 }
+            FolderIconTile(
+                folderId = entry.folder.id,
+                folderName = entry.folder.name,
+                apps = entry.apps,
+                iconCache = iconCache,
+                onClick = { onFolderClick(entry.folder) },
+                onLongClick = { onFolderLongClick(entry.folder) },
+                iconSize = iconSize,
+                showLabel = true,
+                onWallpaper = false,
+                iconPackVersion = iconPackVersion,
+                badgeCount = totalBadges,
+                badgeStyle = settings.badgeStyle,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AlphabetFastScrollBar(
+    availableLetters: Set<Char>,
+    activeLetter: Char?,
+    onSelectLetter: (Char) -> Unit,
+    onRelease: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .width(22.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.32f))
+            .pointerInput(ALPHABET_LETTERS) {
+                detectTapGestures(
+                    onPress = { offset ->
+                        val idx = ((offset.y / size.height.coerceAtLeast(1)) * ALPHABET_LETTERS.size)
+                            .toInt()
+                            .coerceIn(0, ALPHABET_LETTERS.lastIndex)
+                        onSelectLetter(ALPHABET_LETTERS[idx])
+                        tryAwaitRelease()
+                        onRelease()
+                    },
                 )
             }
-        } else if (searchQuery.isNotBlank() || settings.drawerMode == DrawerMode.VERTICAL) {
-            // Modo Vertical (ou resultados de busca instantânea)
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(settings.gridColumns),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) {
-                items(
-                    items = filteredApps,
-                    key = { it.componentKey },
-                ) { app ->
-                    AppIconTile(
-                        app = app,
-                        iconCache = iconCache,
-                        onClick = { onAppClick(app) },
-                        onLongClick = { onAppLongClick(app) },
-                        iconSize = if (settings.gridColumns >= 5) 48.dp else 54.dp,
-                        showLabel = true,
-                        onWallpaper = false,
-                    )
-                }
+            .pointerInput(ALPHABET_LETTERS) {
+                detectVerticalDragGestures(
+                    onDragEnd = onRelease,
+                    onDragCancel = onRelease,
+                    onVerticalDrag = { change, _ ->
+                        change.consume()
+                        val idx = ((change.position.y / size.height.coerceAtLeast(1)) * ALPHABET_LETTERS.size)
+                            .toInt()
+                            .coerceIn(0, ALPHABET_LETTERS.lastIndex)
+                        onSelectLetter(ALPHABET_LETTERS[idx])
+                    },
+                )
             }
-        } else {
-            // Modo Horizontal Paginado estilo Samsung One UI Home
-            val pageSize = (settings.gridColumns * settings.drawerRows).coerceAtLeast(12)
-            val pages = remember(filteredApps, pageSize) {
-                filteredApps.chunked(pageSize)
-            }
-            val pagerState = rememberPagerState(pageCount = { pages.size.coerceAtLeast(1) })
-
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) { pageIndex ->
-                val pageApps = pages.getOrElse(pageIndex) { emptyList() }
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(settings.gridColumns),
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    userScrollEnabled = false,
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(
-                        items = pageApps,
-                        key = { it.componentKey },
-                    ) { app ->
-                        AppIconTile(
-                            app = app,
-                            iconCache = iconCache,
-                            onClick = { onAppClick(app) },
-                            onLongClick = { onAppLongClick(app) },
-                            iconSize = if (settings.gridColumns >= 5) 48.dp else 54.dp,
-                            showLabel = true,
-                            onWallpaper = false,
-                        )
-                    }
-                }
-            }
-
-            // Indicadores de página estilo One UI
-            if (pages.size > 1) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 12.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    repeat(pages.size) { index ->
-                        val active = pagerState.currentPage == index
-                        Box(
-                            modifier = Modifier
-                                .padding(horizontal = 4.dp)
-                                .size(if (active) 8.dp else 6.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (active) FoxOrange else Color.White.copy(alpha = 0.35f),
-                                ),
-                        )
-                    }
-                }
-            }
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        ALPHABET_LETTERS.forEach { letter ->
+            val isSelected = activeLetter == letter
+            val hasApps = availableLetters.contains(letter)
+            Text(
+                text = letter.toString(),
+                fontSize = if (isSelected) 11.sp else 9.sp,
+                lineHeight = 11.sp,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                color = when {
+                    isSelected -> FoxOrange
+                    hasApps -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
+                },
+            )
         }
     }
 }

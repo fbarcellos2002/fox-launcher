@@ -16,34 +16,49 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
 import com.fbarcellos.foxlauncher.data.model.AppInfo
+import com.fbarcellos.foxlauncher.data.model.BadgeStyle
+import com.fbarcellos.foxlauncher.ui.theme.FoxOrange
 
 @Composable
 fun DockBar(
     dockApps: List<AppInfo>,
     iconCache: IconMemoryCache,
+    badgeCounts: Map<String, Int>,
+    badgeStyle: BadgeStyle,
+    themedIcons: Boolean,
+    iconPackVersion: Int,
+    isDropHighlighted: Boolean,
+    onBoundsChanged: (androidx.compose.ui.geometry.Rect) -> Unit,
     onAppClick: (AppInfo) -> Unit,
     onAppLongClick: (AppInfo) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(30.dp)
+    val borderColor = if (isDropHighlighted) FoxOrange else Color.White.copy(alpha = 0.16f)
+    val borderWidth = if (isDropHighlighted) 2.dp else 0.8.dp
+    val bgAlpha = if (isDropHighlighted) 0.45f else 0.28f
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .onGloballyPositioned { coords -> onBoundsChanged(coords.boundsInRoot()) },
         contentAlignment = Alignment.Center,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(shape)
-                .background(Color.Black.copy(alpha = 0.28f))
+                .background(Color.Black.copy(alpha = bgAlpha))
                 .border(
-                    width = 0.8.dp,
-                    color = Color.White.copy(alpha = 0.16f),
+                    width = borderWidth,
+                    color = borderColor,
                     shape = shape,
                 )
                 .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -52,9 +67,9 @@ fun DockBar(
         ) {
             if (dockApps.isEmpty()) {
                 Text(
-                    text = "Segure um app na gaveta para fixar no Dock",
+                    text = if (isDropHighlighted) "Solte para fixar no Dock" else "Arraste ou segure um app para fixar no Dock",
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.78f),
+                    color = Color.White.copy(alpha = 0.82f),
                     modifier = Modifier.padding(vertical = 14.dp),
                 )
             } else {
@@ -67,6 +82,10 @@ fun DockBar(
                         iconSize = 52.dp,
                         showLabel = false,
                         onWallpaper = true,
+                        themed = themedIcons,
+                        iconPackVersion = iconPackVersion,
+                        badgeCount = badgeCounts[app.packageName] ?: 0,
+                        badgeStyle = badgeStyle,
                         modifier = Modifier.weight(1f),
                     )
                 }

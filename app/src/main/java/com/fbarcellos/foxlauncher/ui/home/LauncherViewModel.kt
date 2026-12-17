@@ -5,70 +5,128 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fbarcellos.foxlauncher.data.AppRepository
+import com.fbarcellos.foxlauncher.data.AppShortcutsHelper
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
+import com.fbarcellos.foxlauncher.data.IconPackInfo
+import com.fbarcellos.foxlauncher.data.IconPackManager
 import com.fbarcellos.foxlauncher.data.LauncherPreferences
 import com.fbarcellos.foxlauncher.data.UpdateChecker
 import com.fbarcellos.foxlauncher.data.model.AppInfo
+import com.fbarcellos.foxlauncher.data.model.BadgeStyle
 import com.fbarcellos.foxlauncher.data.model.ColorSource
 import com.fbarcellos.foxlauncher.data.model.DrawerMode
+import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
 import com.fbarcellos.foxlauncher.data.model.HomeLayoutState
 import com.fbarcellos.foxlauncher.data.model.LauncherSettings
+import com.fbarcellos.foxlauncher.data.model.PlacedApp
+import com.fbarcellos.foxlauncher.data.model.PlacedFolder
+import com.fbarcellos.foxlauncher.data.model.PlacedWidgetStack
+import com.fbarcellos.foxlauncher.data.model.SearchBarPosition
 import com.fbarcellos.foxlauncher.data.model.ThemeMode
 import com.fbarcellos.foxlauncher.data.model.UpdateCheckResult
+import com.fbarcellos.foxlauncher.service.FoxNotificationListenerService
+import com.fbarcellos.foxlauncher.ui.drawer.DrawerEntry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.text.Collator
+import java.util.Locale
 
 @Immutable
 data class LauncherUiState(
     val installedApps: List<AppInfo> = emptyList(),
     val appsByKey: Map<String, AppInfo> = emptyMap(),
     val visibleDrawerApps: List<AppInfo> = emptyList(),
+    val drawerEntries: List<DrawerEntry> = emptyList(),
     val hiddenApps: List<AppInfo> = emptyList(),
     val dockApps: List<AppInfo> = emptyList(),
-    val homeApps: List<AppInfo> = emptyList(),
+    val homeFolders: List<PlacedFolder> = emptyList(),
+    val hasWidgets: Boolean = false,
     val settings: LauncherSettings = LauncherSettings(),
     val layout: HomeLayoutState = HomeLayoutState(),
+    val badgeCounts: Map<String, Int> = emptyMap(),
+    val installedIconPacks: List<IconPackInfo> = emptyList(),
+    val iconPackVersion: Int = 0,
     val updateState: UpdateCheckResult = UpdateCheckResult.Idle,
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
 
-    val iconCache = IconMemoryCache(application)
+    val iconPackManager = IconPackManager(application)
+    val iconCache = IconMemoryCache(application, iconPackManager)
+    val shortcutsHelper = AppShortcutsHelper(application)
+
     private val repository = AppRepository(application, iconCache)
     private val preferences = LauncherPreferences(application)
 
     private val installedAppsFlow = MutableStateFlow<List<AppInfo>>(emptyList())
+    private val installedIconPacksFlow = MutableStateFlow<List<IconPackInfo>>(emptyList())
+    private val iconPackVersionFlow = MutableStateFlow(0)
     private val updateStateFlow = MutableStateFlow<UpdateCheckResult>(UpdateCheckResult.Idle)
 
-    val uiState: StateFlow<LauncherUiState> = combine(
+    private data class CoreBundle(
+        val apps: List<AppInfo>,
+        val settings: LauncherSettings,
+        val layout: HomeLayoutState,
+        val badges: Map<String, Int>,
+        val updateState: UpdateCheckResult,
+    )
+
+    private val coreBundleFlow = combine(
         installedAppsFlow,
         preferences.settingsFlow,
         preferences.layoutFlow,
+        FoxNotificationListenerService.badgeCounts,
         updateStateFlow,
-    ) { apps, settings, layout, updateState ->
+    ) { apps, settings, layout, badges, updateState ->
+        CoreBundle(apps, settings, layout, badges, updateState)
+    }
+
+    val uiState: StateFlow<LauncherUiState> = combine(
+        coreBundleFlow,
+        installedIconPacksFlow,
+        iconPackVersionFlow,
+    ) { core, iconPacks, packVersion ->
+        val apps = core.apps
+        val settings = core.settings
+        val layout = core.layout
         val appsByKey = apps.associateBy { it.componentKey }
         val hiddenKeys = layout.hiddenKeys
 
-        val visibleDrawer = apps.filterNot { hiddenKeys.contains(it.componentKey) }
+        val visibleApps = apps.filterNot { hiddenKeys.contains(it.componentKey) }
         val hiddenList = apps.filter { hiddenKeys.contains(it.componentKey) }
         val dockApps = layout.dockKeys.mapNotNull { appsByKey[it] }
-        val homeApps = layout.homeAppKeys.mapNotNull { appsByKey[it] }
+        val homeFolders = layout.homeItems.filterIsInstance<PlacedFolder>()
+        val hasWidgets = layout.homeItems.any { it is PlacedWidgetStack }
+
+        val drawerEntries = buildDrawerEntries(
+            visibleApps = visibleApps,
+            appsByKey = appsByKey,
+            layout = layout,
+            sortMode = settings.drawerSortMode,
+        )
 
         LauncherUiState(
             installedApps = apps,
             appsByKey = appsByKey,
-            visibleDrawerApps = visibleDrawer,
+            visibleDrawerApps = visibleApps,
+            drawerEntries = drawerEntries,
             hiddenApps = hiddenList,
             dockApps = dockApps,
-            homeApps = homeApps,
+            homeFolders = homeFolders,
+            hasWidgets = hasWidgets,
             settings = settings,
             layout = layout,
-            updateState = updateState,
+            badgeCounts = core.badges,
+            installedIconPacks = iconPacks,
+            iconPackVersion = packVersion,
+            updateState = core.updateState,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -79,13 +137,66 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     init {
         refreshInstalledApps()
         observePackageUpdates()
+        observeIconPackSelection()
         scheduleAutoUpdateCheck()
+    }
+
+    private fun buildDrawerEntries(
+        visibleApps: List<AppInfo>,
+        appsByKey: Map<String, AppInfo>,
+        layout: HomeLayoutState,
+        sortMode: DrawerSortMode,
+    ): List<DrawerEntry> {
+        val folderedKeys = HashSet<String>()
+        val folderEntries = layout.drawerFolders.mapNotNull { folder ->
+            val resolved = folder.appKeys
+                .filterNot { layout.hiddenKeys.contains(it) }
+                .mapNotNull { appsByKey[it] }
+            resolved.forEach { folderedKeys.add(it.componentKey) }
+            DrawerEntry.FolderEntry(folder = folder, apps = resolved)
+        }
+
+        val standaloneApps = visibleApps
+            .filterNot { folderedKeys.contains(it.componentKey) }
+            .map { DrawerEntry.AppEntry(it) }
+
+        return when (sortMode) {
+            DrawerSortMode.ALPHABETICAL -> {
+                val collator = Collator.getInstance(Locale.forLanguageTag("pt-BR")).apply {
+                    strength = Collator.PRIMARY
+                }
+                val sortedFolders = folderEntries.sortedWith { a, b ->
+                    collator.compare(a.sortLabel, b.sortLabel)
+                }
+                sortedFolders + standaloneApps
+            }
+
+            DrawerSortMode.CUSTOM -> {
+                val allById = (folderEntries + standaloneApps).associateBy { it.entryId }
+                val ordered = ArrayList<DrawerEntry>(allById.size)
+                val added = HashSet<String>(allById.size)
+
+                for (id in layout.drawerCustomOrder) {
+                    val entry = allById[id]
+                    if (entry != null && added.add(id)) {
+                        ordered.add(entry)
+                    }
+                }
+                for (entry in folderEntries + standaloneApps) {
+                    if (added.add(entry.entryId)) {
+                        ordered.add(entry)
+                    }
+                }
+                ordered
+            }
+        }
     }
 
     fun refreshInstalledApps() {
         viewModelScope.launch {
             val apps = repository.loadInstalledApps()
             installedAppsFlow.value = apps
+            installedIconPacksFlow.value = iconPackManager.getInstalledIconPacks()
 
             val layout = preferences.layoutFlow.first()
             if (!layout.initialized && apps.isNotEmpty()) {
@@ -99,7 +210,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             repository.observePackageChanges().collect {
                 installedAppsFlow.value = repository.loadInstalledApps()
+                installedIconPacksFlow.value = iconPackManager.getInstalledIconPacks()
             }
+        }
+    }
+
+    private fun observeIconPackSelection() {
+        viewModelScope.launch {
+            preferences.settingsFlow
+                .map { it.iconPackPackage }
+                .distinctUntilChanged()
+                .collect { packPkg ->
+                    val changed = iconPackManager.setActivePack(packPkg.ifBlank { null })
+                    if (changed) {
+                        iconCache.clear()
+                        iconPackVersionFlow.value = iconPackVersionFlow.value + 1
+                    }
+                }
         }
     }
 
@@ -118,9 +245,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun checkForUpdates(silent: Boolean = false) {
         viewModelScope.launch {
-            if (!silent) {
-                updateStateFlow.value = UpdateCheckResult.Checking
-            }
+            if (!silent) updateStateFlow.value = UpdateCheckResult.Checking
             val result = UpdateChecker.checkLatestRelease()
             if (result !is UpdateCheckResult.Error || !silent) {
                 updateStateFlow.value = result
@@ -131,103 +256,127 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun setDrawerMode(mode: DrawerMode) {
-        viewModelScope.launch { preferences.setDrawerMode(mode) }
-    }
+    // --- Preferências ---
 
-    fun setThemeMode(mode: ThemeMode) {
-        viewModelScope.launch { preferences.setThemeMode(mode) }
-    }
+    fun setDrawerMode(mode: DrawerMode) = launch { preferences.setDrawerMode(mode) }
+    fun setSearchBarPosition(pos: SearchBarPosition) = launch { preferences.setSearchBarPosition(pos) }
+    fun setDrawerSortMode(mode: DrawerSortMode) = launch { preferences.setDrawerSortMode(mode) }
+    fun setShowAlphabetIndex(show: Boolean) = launch { preferences.setShowAlphabetIndex(show) }
+    fun setThemeMode(mode: ThemeMode) = launch { preferences.setThemeMode(mode) }
+    fun setColorSource(source: ColorSource) = launch { preferences.setColorSource(source) }
+    fun setThemedHomeIcons(enabled: Boolean) = launch { preferences.setThemedHomeIcons(enabled) }
+    fun setIconPackPackage(packPkg: String) = launch { preferences.setIconPackPackage(packPkg) }
+    fun setBadgeStyle(style: BadgeStyle) = launch { preferences.setBadgeStyle(style) }
+    fun setDoubleTapToLock(enabled: Boolean) = launch { preferences.setDoubleTapToLock(enabled) }
+    fun setGridColumns(columns: Int) = launch { preferences.setGridColumns(columns) }
+    fun setHomeRows(rows: Int) = launch { preferences.setHomeRows(rows) }
+    fun setDrawerRows(rows: Int) = launch { preferences.setDrawerRows(rows) }
+    fun setShowClock(show: Boolean) = launch { preferences.setShowClock(show) }
+    fun setEnableBlur(enable: Boolean) = launch { preferences.setEnableBlur(enable) }
+    fun setShowAppLabelsOnHome(show: Boolean) = launch { preferences.setShowAppLabelsOnHome(show) }
+    fun setAutoCheckUpdates(enabled: Boolean) = launch { preferences.setAutoCheckUpdates(enabled) }
 
-    fun setColorSource(source: ColorSource) {
-        viewModelScope.launch { preferences.setColorSource(source) }
-    }
+    // --- Home Multipágina, Drag-and-Drop e Dock ---
 
-    fun setGridColumns(columns: Int) {
-        viewModelScope.launch { preferences.setGridColumns(columns) }
-    }
+    fun addHomePage() = launch { preferences.addHomePage() }
+    fun removeEmptyPage(pageIndex: Int) = launch { preferences.removeEmptyPage(pageIndex) }
 
-    fun setDrawerRows(rows: Int) {
-        viewModelScope.launch { preferences.setDrawerRows(rows) }
-    }
-
-    fun setShowClock(show: Boolean) {
-        viewModelScope.launch { preferences.setShowClock(show) }
-    }
-
-    fun setEnableBlur(enable: Boolean) {
-        viewModelScope.launch { preferences.setEnableBlur(enable) }
-    }
-
-    fun setShowAppLabelsOnHome(show: Boolean) {
-        viewModelScope.launch { preferences.setShowAppLabelsOnHome(show) }
-    }
-
-    fun setAutoCheckUpdates(enabled: Boolean) {
-        viewModelScope.launch { preferences.setAutoCheckUpdates(enabled) }
-    }
-
-    fun toggleAppOnHome(app: AppInfo) {
-        viewModelScope.launch {
-            val current = uiState.value.layout.homeAppKeys
-            if (current.contains(app.componentKey)) {
-                preferences.removeAppFromHome(app.componentKey)
-            } else {
-                preferences.addAppToHome(app.componentKey)
-            }
+    fun toggleAppOnHome(app: AppInfo, preferredPage: Int) = launch {
+        val exists = uiState.value.layout.homeItems.any {
+            it is PlacedApp && it.componentKey == app.componentKey
+        }
+        if (exists) {
+            preferences.removeAppFromHomeByKey(app.componentKey)
+        } else {
+            preferences.addAppToHome(app.componentKey, preferredPage)
         }
     }
 
-    fun moveHomeApp(app: AppInfo, delta: Int) {
-        viewModelScope.launch { preferences.moveHomeApp(app.componentKey, delta) }
+    fun removeHomeItem(itemId: String) = launch { preferences.removeHomeItem(itemId) }
+
+    fun moveHomeItemOrMerge(itemId: String, targetPage: Int, targetRow: Int, targetCol: Int) = launch {
+        preferences.moveHomeItemOrMerge(itemId, targetPage, targetRow, targetCol)
     }
 
-    fun toggleAppInDock(app: AppInfo) {
-        viewModelScope.launch { preferences.toggleAppInDock(app.componentKey) }
+    fun dropDrawerAppOnHome(componentKey: String, targetPage: Int, targetRow: Int, targetCol: Int) = launch {
+        preferences.dropDrawerAppOnHome(componentKey, targetPage, targetRow, targetCol)
     }
 
-    fun setAppHidden(app: AppInfo, hidden: Boolean) {
-        viewModelScope.launch { preferences.setAppHidden(app.componentKey, hidden) }
+    fun toggleAppInDock(app: AppInfo) = launch { preferences.toggleAppInDock(app.componentKey) }
+    fun pinAppToDock(componentKey: String) = launch { preferences.pinAppToDock(componentKey) }
+    fun setAppHidden(app: AppInfo, hidden: Boolean) = launch { preferences.setAppHidden(app.componentKey, hidden) }
+
+    // --- Pastas na Home ---
+
+    fun createHomeFolder(name: String, initialApp: AppInfo? = null, preferredPage: Int = 0) = launch {
+        val list = if (initialApp != null) listOf(initialApp.componentKey) else emptyList()
+        preferences.createHomeFolder(name, list, preferredPage)
     }
 
-    fun createFolder(name: String, initialApp: AppInfo? = null) {
-        viewModelScope.launch {
-            val initialList = if (initialApp != null) listOf(initialApp.componentKey) else emptyList()
-            preferences.createFolder(name = name, initialAppKeys = initialList)
-        }
+    fun renameHomeFolder(folderId: String, newName: String) = launch {
+        preferences.renameHomeFolder(folderId, newName)
     }
 
-    fun renameFolder(folderId: String, newName: String) {
-        viewModelScope.launch { preferences.renameFolder(folderId, newName) }
+    fun addAppToHomeFolder(folderId: String, app: AppInfo) = launch {
+        preferences.addAppToHomeFolder(folderId, app.componentKey)
     }
 
-    fun addAppToFolder(folderId: String, app: AppInfo) {
-        viewModelScope.launch { preferences.addAppToFolder(folderId, app.componentKey) }
+    fun removeAppFromHomeFolder(folderId: String, app: AppInfo) = launch {
+        preferences.removeAppFromHomeFolder(folderId, app.componentKey)
     }
 
-    fun removeAppFromFolder(folderId: String, app: AppInfo) {
-        viewModelScope.launch { preferences.removeAppFromFolder(folderId, app.componentKey) }
+    fun deleteHomeFolder(folderId: String) = launch {
+        preferences.removeHomeItem(folderId)
     }
 
-    fun deleteFolder(folderId: String) {
-        viewModelScope.launch { preferences.deleteFolder(folderId) }
+    // --- Pastas e Ordem Personalizada na Gaveta ---
+
+    fun createDrawerFolder(name: String, initialApp: AppInfo? = null) = launch {
+        val list = if (initialApp != null) listOf(initialApp.componentKey) else emptyList()
+        preferences.createDrawerFolder(name, list)
     }
 
-    fun addWidget(appWidgetId: Int, initialHeightDp: Int) {
-        viewModelScope.launch { preferences.addWidget(appWidgetId, initialHeightDp) }
+    fun renameDrawerFolder(folderId: String, newName: String) = launch {
+        preferences.renameDrawerFolder(folderId, newName)
     }
 
-    fun adjustWidgetHeight(appWidgetId: Int, deltaDp: Int) {
-        viewModelScope.launch {
-            val current = uiState.value.layout.widgets
-                .firstOrNull { it.appWidgetId == appWidgetId }
-                ?.heightDp ?: 180
-            preferences.updateWidgetHeight(appWidgetId, current + deltaDp)
-        }
+    fun addAppToDrawerFolder(folderId: String, app: AppInfo) = launch {
+        preferences.addAppToDrawerFolder(folderId, app.componentKey)
     }
 
-    fun removeWidget(appWidgetId: Int) {
-        viewModelScope.launch { preferences.removeWidget(appWidgetId) }
+    fun removeAppFromDrawerFolder(folderId: String, app: AppInfo) = launch {
+        preferences.removeAppFromDrawerFolder(folderId, app.componentKey)
+    }
+
+    fun deleteDrawerFolder(folderId: String) = launch {
+        preferences.deleteDrawerFolder(folderId)
+    }
+
+    fun moveDrawerEntry(entryId: String, delta: Int) = launch {
+        val currentIds = uiState.value.drawerEntries.map { it.entryId }
+        preferences.moveDrawerItemInCustomOrder(entryId, delta, currentIds)
+    }
+
+    // --- Pilhas de Widgets ---
+
+    fun addWidgetStack(appWidgetId: Int, spanCols: Int, spanRows: Int, preferredPage: Int) = launch {
+        preferences.addWidgetStack(appWidgetId, spanCols, spanRows, preferredPage)
+    }
+
+    fun addWidgetToStack(stackId: String, appWidgetId: Int) = launch {
+        preferences.addWidgetToStack(stackId, appWidgetId)
+    }
+
+    fun removeWidgetFromStack(stackId: String, appWidgetId: Int) = launch {
+        preferences.removeWidgetFromStack(stackId, appWidgetId)
+    }
+
+    fun resizeWidgetStack(stackId: String, deltaCols: Int, deltaRows: Int) = launch {
+        preferences.resizeWidgetStack(stackId, deltaCols, deltaRows)
+    }
+
+    fun moveWidgetStack(stackId: String, deltaPage: Int, deltaRow: Int, deltaCol: Int) = launch {
+        preferences.moveWidgetStack(stackId, deltaPage, deltaRow, deltaCol)
     }
 
     fun onTrimMemory(level: Int) {
@@ -237,6 +386,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     override fun onCleared() {
         super.onCleared()
         iconCache.clear()
+    }
+
+    private fun launch(block: suspend () -> Unit) {
+        viewModelScope.launch { block() }
     }
 
     companion object {

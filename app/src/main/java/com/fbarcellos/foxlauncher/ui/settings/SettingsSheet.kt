@@ -50,10 +50,14 @@ import androidx.compose.ui.unit.dp
 import com.fbarcellos.foxlauncher.BuildConfig
 import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
+import com.fbarcellos.foxlauncher.data.IconPackInfo
 import com.fbarcellos.foxlauncher.data.model.AppInfo
+import com.fbarcellos.foxlauncher.data.model.BadgeStyle
 import com.fbarcellos.foxlauncher.data.model.ColorSource
 import com.fbarcellos.foxlauncher.data.model.DrawerMode
+import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
 import com.fbarcellos.foxlauncher.data.model.LauncherSettings
+import com.fbarcellos.foxlauncher.data.model.SearchBarPosition
 import com.fbarcellos.foxlauncher.data.model.ThemeMode
 import com.fbarcellos.foxlauncher.data.model.UpdateCheckResult
 import com.fbarcellos.foxlauncher.ui.components.SquircleAppIcon
@@ -64,12 +68,24 @@ import com.fbarcellos.foxlauncher.ui.theme.FoxOrange
 fun SettingsSheet(
     settings: LauncherSettings,
     hiddenApps: List<AppInfo>,
+    installedIconPacks: List<IconPackInfo>,
+    iconPackVersion: Int,
     updateState: UpdateCheckResult,
     iconCache: IconMemoryCache,
+    isNotificationAccessGranted: Boolean,
+    isAccessibilityLockEnabled: Boolean,
     onDrawerModeChange: (DrawerMode) -> Unit,
+    onSearchBarPositionChange: (SearchBarPosition) -> Unit,
+    onDrawerSortModeChange: (DrawerSortMode) -> Unit,
+    onShowAlphabetIndexChange: (Boolean) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onColorSourceChange: (ColorSource) -> Unit,
+    onThemedHomeIconsChange: (Boolean) -> Unit,
+    onIconPackChange: (String) -> Unit,
+    onBadgeStyleChange: (BadgeStyle) -> Unit,
+    onDoubleTapToLockChange: (Boolean) -> Unit,
     onGridColumnsChange: (Int) -> Unit,
+    onHomeRowsChange: (Int) -> Unit,
     onDrawerRowsChange: (Int) -> Unit,
     onShowClockChange: (Boolean) -> Unit,
     onEnableBlurChange: (Boolean) -> Unit,
@@ -80,6 +96,9 @@ fun SettingsSheet(
     onDownloadUpdate: (String) -> Unit,
     onOpenWidgetPicker: () -> Unit,
     onToggleWidgetEditMode: () -> Unit,
+    onAddHomePage: () -> Unit,
+    onOpenNotificationAccessSettings: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
     onOpenDefaultLauncherSettings: () -> Unit,
     onOpenWallpaperPicker: () -> Unit,
     onOpenGitHubRepo: () -> Unit,
@@ -87,6 +106,16 @@ fun SettingsSheet(
     modifier: Modifier = Modifier,
 ) {
     var showHiddenDialog by remember { mutableStateOf(false) }
+    var showIconPackDialog by remember { mutableStateOf(false) }
+
+    val activeIconPackLabel = remember(settings.iconPackPackage, installedIconPacks) {
+        if (settings.iconPackPackage.isBlank()) {
+            "Padrão do sistema"
+        } else {
+            installedIconPacks.firstOrNull { it.packageName == settings.iconPackPackage }?.label
+                ?: settings.iconPackPackage
+        }
+    }
 
     Column(
         modifier = modifier
@@ -207,7 +236,6 @@ fun SettingsSheet(
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
-
                 FilledTonalButton(
                     onClick = onCheckUpdatesNow,
                     enabled = updateState != UpdateCheckResult.Checking,
@@ -225,14 +253,9 @@ fun SettingsSheet(
                 )
             }
 
-            // Gaveta e Grade
+            // Gaveta de Apps e Grade
             SettingsCard(title = "Gaveta de Apps e Grade") {
-                Text(
-                    text = "Estilo da gaveta",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
+                SectionSubLabel("Estilo da gaveta")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = settings.drawerMode == DrawerMode.VERTICAL,
@@ -246,13 +269,48 @@ fun SettingsSheet(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "Colunas de ícones",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+                SectionSubLabel("Posição da barra de busca")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.searchBarPosition == SearchBarPosition.BOTTOM,
+                        onClick = { onSearchBarPositionChange(SearchBarPosition.BOTTOM) },
+                        label = { Text("Rodapé (One UI)") },
+                    )
+                    FilterChip(
+                        selected = settings.searchBarPosition == SearchBarPosition.TOP,
+                        onClick = { onSearchBarPositionChange(SearchBarPosition.TOP) },
+                        label = { Text("Topo") },
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                SectionSubLabel("Ordenação da gaveta")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.drawerSortMode == DrawerSortMode.ALPHABETICAL,
+                        onClick = { onDrawerSortModeChange(DrawerSortMode.ALPHABETICAL) },
+                        label = { Text("Alfabética (A–Z)") },
+                    )
+                    FilterChip(
+                        selected = settings.drawerSortMode == DrawerSortMode.CUSTOM,
+                        onClick = { onDrawerSortModeChange(DrawerSortMode.CUSTOM) },
+                        label = { Text("Personalizada") },
+                    )
+                }
+
+                if (settings.drawerMode == DrawerMode.VERTICAL && settings.drawerSortMode == DrawerSortMode.ALPHABETICAL) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    ToggleRow(
+                        title = "Índice lateral A–Z",
+                        subtitle = "Barra rápida na borda direita para pular letras",
+                        checked = settings.showAlphabetIndex,
+                        onCheckedChange = onShowAlphabetIndexChange,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                SectionSubLabel("Colunas da grade")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(4, 5).forEach { cols ->
                         FilterChip(
@@ -263,14 +321,21 @@ fun SettingsSheet(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(10.dp))
+                SectionSubLabel("Linhas na Tela Inicial")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(4, 5, 6).forEach { rows ->
+                        FilterChip(
+                            selected = settings.homeRows == rows,
+                            onClick = { onHomeRowsChange(rows) },
+                            label = { Text("$rows linhas") },
+                        )
+                    }
+                }
+
                 if (settings.drawerMode == DrawerMode.HORIZONTAL) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "Linhas por página na gaveta horizontal",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SectionSubLabel("Linhas por página na gaveta horizontal")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(4, 5, 6).forEach { rows ->
                             FilterChip(
@@ -283,19 +348,14 @@ fun SettingsSheet(
                 }
             }
 
-            // Aparência e Tema
-            SettingsCard(title = "Aparência e Cores") {
-                Text(
-                    text = "Paleta de cores",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
+            // Aparência, Ícones Temáticos e Icon Packs
+            SettingsCard(title = "Aparência e Ícones") {
+                SectionSubLabel("Paleta de cores")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = settings.colorSource == ColorSource.DYNAMIC_MATERIAL_YOU,
                         onClick = { onColorSourceChange(ColorSource.DYNAMIC_MATERIAL_YOU) },
-                        label = { Text("Material You (Papel de parede)") },
+                        label = { Text("Material You") },
                     )
                     FilterChip(
                         selected = settings.colorSource == ColorSource.FOX_ORANGE,
@@ -304,13 +364,8 @@ fun SettingsSheet(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "Modo do tema",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+                SectionSubLabel("Modo do tema")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
                         ThemeMode.SYSTEM to "Sistema",
@@ -328,18 +383,95 @@ fun SettingsSheet(
 
                 Spacer(modifier = Modifier.height(8.dp))
                 ToggleRow(
+                    title = "Ícones temáticos na Home (Material You)",
+                    subtitle = "Aplica o estilo monocromático colorido na Tela Inicial e Dock",
+                    checked = settings.themedHomeIcons,
+                    onCheckedChange = onThemedHomeIconsChange,
+                )
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                )
+
+                SettingsNavRow(
+                    iconRes = R.drawable.ic_palette,
+                    title = "Pacote de ícones (Icon Pack)",
+                    subtitle = activeIconPackLabel,
+                    onClick = { showIconPackDialog = true },
+                )
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                )
+
+                ToggleRow(
                     title = "Desfoque (Blur) estilo One UI",
-                    subtitle = "Aplica desfoque suave ao abrir gaveta e pastas",
+                    subtitle = "Desfoque suave ao abrir gaveta e pastas",
                     checked = settings.enableBlur,
                     onCheckedChange = onEnableBlurChange,
                 )
             }
 
-            // Tela Inicial e Widgets
-            SettingsCard(title = "Tela Inicial e Widgets") {
+            // Badges de Notificação e Gestos
+            SettingsCard(title = "Notificações e Gestos") {
+                SectionSubLabel("Badges nos ícones")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        BadgeStyle.OFF to "Desativado",
+                        BadgeStyle.DOT to "Bolinha",
+                        BadgeStyle.COUNT to "Número",
+                    ).forEach { (style, label) ->
+                        FilterChip(
+                            selected = settings.badgeStyle == style,
+                            onClick = { onBadgeStyleChange(style) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                SettingsNavRow(
+                    iconRes = R.drawable.ic_notifications,
+                    title = "Acesso a notificações",
+                    subtitle = if (isNotificationAccessGranted) {
+                        "Ativo — badges funcionando nos ícones"
+                    } else {
+                        "Toque para autorizar badges de notificação"
+                    },
+                    onClick = onOpenNotificationAccessSettings,
+                )
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 6.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                )
+
                 ToggleRow(
-                    title = "Relógio na tela inicial",
-                    subtitle = "Mostra hora e data limpas no topo",
+                    title = "Duplo toque na Home para bloquear",
+                    subtitle = "Dois toques em espaço livre desligam a tela",
+                    checked = settings.doubleTapToLock,
+                    onCheckedChange = onDoubleTapToLockChange,
+                )
+
+                SettingsNavRow(
+                    iconRes = R.drawable.ic_lock,
+                    title = "Serviço de bloqueio (Acessibilidade)",
+                    subtitle = if (isAccessibilityLockEnabled) {
+                        "Ativo — bloqueio por duplo toque pronto"
+                    } else {
+                        "Toque para habilitar em Acessibilidade"
+                    },
+                    onClick = onOpenAccessibilitySettings,
+                )
+            }
+
+            // Tela Inicial, Páginas e Widgets
+            SettingsCard(title = "Tela Inicial, Páginas e Widgets") {
+                ToggleRow(
+                    title = "Relógio na página principal",
+                    subtitle = "Mostra hora e data limpas no topo da Página 1",
                     checked = settings.showClock,
                     onCheckedChange = onShowClockChange,
                 )
@@ -374,12 +506,22 @@ fun SettingsSheet(
                         },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Editar widgets")
+                        Text("Editar/Empilhar")
                     }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                FilledTonalButton(
+                    onClick = {
+                        onAddHomePage()
+                        onClose()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("+ Adicionar nova página na Home")
                 }
             }
 
-            // Apps Ocultos & Sistema
+            // Organização e Sistema
             SettingsCard(title = "Organização e Sistema") {
                 SettingsNavRow(
                     iconRes = R.drawable.ic_hide,
@@ -411,7 +553,7 @@ fun SettingsSheet(
                 SettingsNavRow(
                     iconRes = R.drawable.ic_home,
                     title = "Definir como launcher padrão",
-                    subtitle = "Abrir configurações de Tela Inicial do Android",
+                    subtitle = "Necessário também para App Shortcuts no clique longo",
                     onClick = onOpenDefaultLauncherSettings,
                 )
                 HorizontalDivider(
@@ -426,6 +568,65 @@ fun SettingsSheet(
                 )
             }
         }
+    }
+
+    if (showIconPackDialog) {
+        AlertDialog(
+            onDismissRequest = { showIconPackDialog = false },
+            title = { Text("Pacote de ícones") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onIconPackChange("")
+                                showIconPackDialog = false
+                            }
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (settings.iconPackPackage.isBlank()) "✓ Padrão do sistema" else "Padrão do sistema",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+
+                    if (installedIconPacks.isEmpty()) {
+                        Text(
+                            text = "Nenhum Icon Pack compatível encontrado. Instale qualquer pacote de ícones padrão (ex.: OneYou, Whicons, CandyCons, Delta) na Play Store para aparecer aqui.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    } else {
+                        installedIconPacks.forEach { pack ->
+                            val selected = settings.iconPackPackage == pack.packageName
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onIconPackChange(pack.packageName)
+                                        showIconPackDialog = false
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = if (selected) "✓ ${pack.label}" else pack.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showIconPackDialog = false }) { Text("Fechar") }
+            },
+        )
     }
 
     if (showHiddenDialog) {
@@ -447,7 +648,12 @@ fun SettingsSheet(
                                     .padding(vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                SquircleAppIcon(app = app, iconCache = iconCache, size = 36.dp)
+                                SquircleAppIcon(
+                                    app = app,
+                                    iconCache = iconCache,
+                                    size = 36.dp,
+                                    iconPackVersion = iconPackVersion,
+                                )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
                                     text = app.label,
@@ -463,12 +669,20 @@ fun SettingsSheet(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showHiddenDialog = false }) {
-                    Text("Fechar")
-                }
+                TextButton(onClick = { showHiddenDialog = false }) { Text("Fechar") }
             },
         )
     }
+}
+
+@Composable
+private fun SectionSubLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(modifier = Modifier.height(6.dp))
 }
 
 @Composable

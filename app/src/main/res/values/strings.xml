@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Fox Launcher</string>
+    <string name="notification_listener_label">Badges do Fox Launcher</string>
+    <string name="accessibility_service_label">Bloqueio por duplo toque (Fox Launcher)</string>
+    <string name="accessibility_service_description">Usado exclusivamente para bloquear a tela quando você der um duplo toque na área vazia da Tela Inicial do Fox Launcher. Nenhum conteúdo de tela é lido ou coletado.</string>
 </resources>

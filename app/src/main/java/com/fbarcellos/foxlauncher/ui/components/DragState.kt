@@ -1,0 +1,113 @@
+package com.fbarcellos.foxlauncher.ui.components
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import com.fbarcellos.foxlauncher.data.model.AppInfo
+import com.fbarcellos.foxlauncher.data.model.PlacedApp
+import com.fbarcellos.foxlauncher.data.model.PlacedFolder
+
+sealed interface DragPayload {
+    data class FromDrawer(val app: AppInfo) : DragPayload
+    data class FromHomeApp(val item: PlacedApp, val app: AppInfo) : DragPayload
+    data class FromHomeFolder(val item: PlacedFolder, val previewApps: List<AppInfo>) : DragPayload
+}
+
+@Stable
+class LauncherDragController {
+    var payload by mutableStateOf<DragPayload?>(null)
+        private set
+
+    var pointerInRoot by mutableStateOf(Offset.Zero)
+        private set
+
+    var rootSizePx by mutableStateOf(Offset(1080f, 2400f))
+    var homeGridBounds by mutableStateOf(Rect.Zero)
+    var dockBounds by mutableStateOf(Rect.Zero)
+    var removeZoneBounds by mutableStateOf(Rect.Zero)
+
+    var gridColumns by mutableIntStateOf(4)
+    var gridRows by mutableIntStateOf(5)
+
+    val isDragging: Boolean
+        get() = payload != null
+
+    val isDraggingFromDrawer: Boolean
+        get() = payload is DragPayload.FromDrawer
+
+    val isOverRemoveZone: Boolean
+        get() = payload != null &&
+            payload !is DragPayload.FromDrawer &&
+            !removeZoneBounds.isEmpty &&
+            removeZoneBounds.contains(pointerInRoot)
+
+    val isOverDock: Boolean
+        get() = payload != null &&
+            payload !is DragPayload.FromHomeFolder &&
+            !dockBounds.isEmpty &&
+            dockBounds.contains(pointerInRoot)
+
+    /**
+     * Retorna (row, col) da célula da Home sob o dedo, ou null se fora da grade.
+     */
+    val hoveredCell: Pair<Int, Int>?
+        get() {
+            if (payload == null || isOverRemoveZone || isOverDock) return null
+            if (homeGridBounds.isEmpty || homeGridBounds.width <= 0f || homeGridBounds.height <= 0f) {
+                return null
+            }
+            if (!homeGridBounds.contains(pointerInRoot)) return null
+
+            val relX = (pointerInRoot.x - homeGridBounds.left).coerceIn(0f, homeGridBounds.width - 1f)
+            val relY = (pointerInRoot.y - homeGridBounds.top).coerceIn(0f, homeGridBounds.height - 1f)
+            val col = ((relX / homeGridBounds.width) * gridColumns).toInt().coerceIn(0, gridColumns - 1)
+            val row = ((relY / homeGridBounds.height) * gridRows).toInt().coerceIn(0, gridRows - 1)
+            return row to col
+        }
+
+    /**
+     * -1 quando o dedo está próximo da borda esquerda, +1 perto da borda direita, 0 no centro.
+     */
+    val edgeDirection: Int
+        get() {
+            if (payload == null || isOverRemoveZone || isOverDock || rootSizePx.x <= 0f) return 0
+            val edgePx = rootSizePx.x * 0.10f
+            return when {
+                pointerInRoot.x < edgePx -> -1
+                pointerInRoot.x > rootSizePx.x - edgePx -> 1
+                else -> 0
+            }
+        }
+
+    fun startDrag(item: DragPayload, initialRootPosition: Offset) {
+        payload = item
+        pointerInRoot = initialRootPosition
+    }
+
+    fun updatePointer(rootPosition: Offset) {
+        if (payload != null) {
+            pointerInRoot = rootPosition
+        }
+    }
+
+    fun endDrag(): DragPayload? {
+        val current = payload
+        payload = null
+        return current
+    }
+
+    fun cancel() {
+        payload = null
+    }
+}
+
+@Composable
+fun rememberLauncherDragController(): LauncherDragController {
+    return remember { LauncherDragController() }
+}

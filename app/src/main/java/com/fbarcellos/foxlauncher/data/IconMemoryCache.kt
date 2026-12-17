@@ -5,8 +5,15 @@ import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -14,11 +21,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Cache LRU compacto de ícones em memória.
- * Redimensiona cada ícone para 128x128px (~64 KB) e respeita um teto máximo de 10 MB,
- * liberando memória automaticamente quando o sistema precisa de RAM para outros apps.
+ * Cache LRU compacto de ícones em memória com suporte a:
+ * - Icon Packs externos da Play Store
+ * - Ícones Temáticos Material You (camada monochrome no Android 13+ com fallback tonalizado)
+ * Limite rígido de até 10 MB e liberação automática em onTrimMemory.
  */
-class IconMemoryCache(context: Context) {
+class IconMemoryCache(
+    context: Context,
+    private val iconPackManager: IconPackManager,
+) {
 
     private val appContext = context.applicationContext
     private val packageManager = appContext.packageManager
@@ -37,28 +48,61 @@ class IconMemoryCache(context: Context) {
         override fun sizeOf(key: String, value: CachedIcon): Int = value.sizeKb
     }
 
-    fun getCached(componentKey: String): ImageBitmap? = cache.get(componentKey)?.imageBitmap
+    private fun cacheKey(
+        componentKey: String,
+        themed: Boolean,
+        bgArgb: Int,
+        fgArgb: Int,
+        packVersion: Int,
+    ): String {
+        return if (themed) {
+            "t:$packVersion:$bgArgb:$fgArgb:$componentKey"
+        } else {
+            "n:$packVersion:$componentKey"
+        }
+    }
+
+    fun getCached(
+        componentKey: String,
+        themed: Boolean = false,
+        bgArgb: Int = 0,
+        fgArgb: Int = 0,
+        packVersion: Int = 0,
+    ): ImageBitmap? {
+        return cache.get(cacheKey(componentKey, themed, bgArgb, fgArgb, packVersion))?.imageBitmap
+    }
 
     suspend fun loadIcon(
         componentKey: String,
         packageName: String,
         activityName: String,
+        themed: Boolean = false,
+        bgArgb: Int = 0,
+        fgArgb: Int = 0,
+        packVersion: Int = 0,
     ): ImageBitmap? {
-        cache.get(componentKey)?.let { return it.imageBitmap }
+        val key = cacheKey(componentKey, themed, bgArgb, fgArgb, packVersion)
+        cache.get(key)?.let { return it.imageBitmap }
 
         return withContext(Dispatchers.IO) {
-            cache.get(componentKey)?.let { return@withContext it.imageBitmap }
+            cache.get(key)?.let { return@withContext it.imageBitmap }
 
-            val drawable = runCatching {
+            val packDrawable = iconPackManager.loadIconForComponent(packageName, activityName)
+            val baseDrawable = packDrawable ?: runCatching {
                 packageManager.getActivityIcon(ComponentName(packageName, activityName))
             }.getOrElse {
                 runCatching { packageManager.getApplicationIcon(packageName) }.getOrNull()
             } ?: return@withContext null
 
-            val bitmap = drawableToBoundedBitmap(drawable, ICON_SIZE_PX)
+            val bitmap = if (themed && packDrawable == null) {
+                renderThemedBitmap(baseDrawable, ICON_SIZE_PX, bgArgb, fgArgb)
+            } else {
+                drawableToBoundedBitmap(baseDrawable, ICON_SIZE_PX)
+            }
+
             val imageBitmap = bitmap.asImageBitmap()
             val sizeKb = (bitmap.allocationByteCount / 1024).coerceAtLeast(1)
-            cache.put(componentKey, CachedIcon(imageBitmap, sizeKb))
+            cache.put(key, CachedIcon(imageBitmap, sizeKb))
             imageBitmap
         }
     }
@@ -66,7 +110,7 @@ class IconMemoryCache(context: Context) {
     fun invalidatePackage(packageName: String) {
         val snapshot = cache.snapshot()
         for (key in snapshot.keys) {
-            if (key.startsWith("$packageName/")) {
+            if (key.contains("$packageName/")) {
                 cache.remove(key)
             }
         }
@@ -85,6 +129,52 @@ class IconMemoryCache(context: Context) {
 
     fun clear() {
         cache.evictAll()
+    }
+
+    private fun renderThemedBitmap(
+        drawable: Drawable,
+        targetPx: Int,
+        bgArgb: Int,
+        fgArgb: Int,
+    ): Bitmap {
+        val out = Bitmap.createBitmap(targetPx, targetPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(bgArgb)
+
+        // Android 13+: usa a camada monochrome oficial do AdaptiveIconDrawable quando disponível
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && drawable is AdaptiveIconDrawable) {
+            val mono = drawable.monochrome?.constantState?.newDrawable()?.mutate()
+            if (mono != null) {
+                val inset = (-targetPx * 0.22f).toInt()
+                mono.setBounds(inset, inset, targetPx - inset, targetPx - inset)
+                mono.colorFilter = PorterDuffColorFilter(fgArgb, PorterDuff.Mode.SRC_IN)
+                mono.draw(canvas)
+                return out
+            }
+        }
+
+        // Fallback elegante: dessatura e tonaliza o ícone sobre o fundo Material You
+        val raw = drawableToBoundedBitmap(drawable, (targetPx * 0.66f).toInt())
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val satMatrix = ColorMatrix().apply { setSaturation(0f) }
+        val r = ((fgArgb shr 16) and 0xFF) / 255f
+        val g = ((fgArgb shr 8) and 0xFF) / 255f
+        val b = (fgArgb and 0xFF) / 255f
+        val tintMatrix = ColorMatrix(
+            floatArrayOf(
+                r * 0.85f, 0f, 0f, 0f, r * 38f,
+                0f, g * 0.85f, 0f, 0f, g * 38f,
+                0f, 0f, b * 0.85f, 0f, b * 38f,
+                0f, 0f, 0f, 1f, 0f,
+            ),
+        )
+        satMatrix.postConcat(tintMatrix)
+        paint.colorFilter = ColorMatrixColorFilter(satMatrix)
+
+        val offset = (targetPx - raw.width) / 2f
+        canvas.drawBitmap(raw, offset, offset, paint)
+        raw.recycle()
+        return out
     }
 
     private fun drawableToBoundedBitmap(drawable: Drawable, targetPx: Int): Bitmap {

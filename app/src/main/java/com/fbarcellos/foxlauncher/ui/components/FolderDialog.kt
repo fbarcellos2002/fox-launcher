@@ -49,17 +49,21 @@ import androidx.compose.ui.unit.dp
 import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
 import com.fbarcellos.foxlauncher.data.model.AppInfo
-import com.fbarcellos.foxlauncher.data.model.FolderItem
+import com.fbarcellos.foxlauncher.data.model.BadgeStyle
 
 /**
- * Pasta centralizada estilo Samsung One UI com título grande e card arredondado.
+ * Pasta centralizada estilo Samsung One UI (usada tanto na Home quanto na Gaveta de Apps).
  */
 @Composable
 fun FolderDialog(
-    folder: FolderItem,
+    folderId: String,
+    folderName: String,
     folderApps: List<AppInfo>,
     allInstalledApps: List<AppInfo>,
     iconCache: IconMemoryCache,
+    iconPackVersion: Int,
+    badgeCounts: Map<String, Int>,
+    badgeStyle: BadgeStyle,
     onDismiss: () -> Unit,
     onAppClick: (AppInfo) -> Unit,
     onRemoveAppFromFolder: (AppInfo) -> Unit,
@@ -67,14 +71,14 @@ fun FolderDialog(
     onRenameFolder: (String) -> Unit,
     onDeleteFolder: () -> Unit,
 ) {
-    var editingName by remember(folder.id) { mutableStateOf(false) }
-    var nameDraft by remember(folder.id, folder.name) { mutableStateOf(folder.name) }
-    var showAddPicker by remember(folder.id) { mutableStateOf(false) }
+    var editingName by remember(folderId) { mutableStateOf(false) }
+    var nameDraft by remember(folderId, folderName) { mutableStateOf(folderName) }
+    var showAddPicker by remember(folderId) { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.48f))
+            .background(Color.Black.copy(alpha = 0.50f))
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
@@ -128,7 +132,7 @@ fun FolderDialog(
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                 ) {
                     Text(
-                        text = folder.name,
+                        text = folderName,
                         style = MaterialTheme.typography.headlineMedium,
                         color = Color.White,
                         textAlign = TextAlign.Center,
@@ -147,13 +151,11 @@ fun FolderDialog(
 
             Surface(
                 shape = RoundedCornerShape(32.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 tonalElevation = 6.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                ) {
+                Column(modifier = Modifier.padding(16.dp)) {
                     if (folderApps.isEmpty()) {
                         Text(
                             text = "Pasta vazia. Toque em + para adicionar apps.",
@@ -186,6 +188,9 @@ fun FolderDialog(
                                     iconSize = 52.dp,
                                     showLabel = true,
                                     onWallpaper = false,
+                                    iconPackVersion = iconPackVersion,
+                                    badgeCount = badgeCounts[app.packageName] ?: 0,
+                                    badgeStyle = badgeStyle,
                                 )
                             }
                         }
@@ -230,7 +235,7 @@ fun FolderDialog(
     }
 
     if (showAddPicker) {
-        val currentKeys = remember(folder.appKeys) { folder.appKeys.toSet() }
+        val currentKeys = remember(folderApps) { folderApps.map { it.componentKey }.toSet() }
         val candidates = remember(allInstalledApps, currentKeys) {
             allInstalledApps.filterNot { currentKeys.contains(it.componentKey) }
         }
@@ -251,7 +256,12 @@ fun FolderDialog(
                                 .padding(horizontal = 8.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            SquircleAppIcon(app = app, iconCache = iconCache, size = 38.dp)
+                            SquircleAppIcon(
+                                app = app,
+                                iconCache = iconCache,
+                                size = 38.dp,
+                                iconPackVersion = iconPackVersion,
+                            )
                             Spacer(modifier = Modifier.width(12.dp))
                             Text(
                                 text = app.label,
@@ -263,9 +273,7 @@ fun FolderDialog(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showAddPicker = false }) {
-                    Text("Fechar")
-                }
+                TextButton(onClick = { showAddPicker = false }) { Text("Fechar") }
             },
         )
     }

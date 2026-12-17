@@ -15,39 +15,49 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.fbarcellos.foxlauncher.R
+import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
 import com.fbarcellos.foxlauncher.ui.theme.FoxOrange
 
 @Composable
 fun DrawerSearchBar(
     query: String,
+    sortMode: DrawerSortMode,
     onQueryChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
+    onSortModeSelect: (DrawerSortMode) -> Unit,
+    onCreateDrawerFolder: () -> Unit,
     hasUpdateAvailable: Boolean,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val pillShape = RoundedCornerShape(28.dp)
+    var showSortMenu by remember { mutableStateOf(false) }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(52.dp)
             .clip(pillShape)
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.78f))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.84f))
             .border(
                 width = 0.8.dp,
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
@@ -92,7 +102,7 @@ fun DrawerSearchBar(
         if (query.isNotEmpty()) {
             IconButton(
                 onClick = { onQueryChange("") },
-                modifier = Modifier.size(38.dp),
+                modifier = Modifier.size(36.dp),
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_close),
@@ -103,10 +113,59 @@ fun DrawerSearchBar(
             }
         }
 
+        // Menu rápido de ordenação e pastas da gaveta
+        Box {
+            IconButton(
+                onClick = { showSortMenu = true },
+                modifier = Modifier.size(38.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_sort),
+                    contentDescription = "Ordenar e pastas",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            DropdownMenu(
+                expanded = showSortMenu,
+                onDismissRequest = { showSortMenu = false },
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (sortMode == DrawerSortMode.ALPHABETICAL) "✓ Ordem alfabética (A–Z)" else "Ordem alfabética (A–Z)",
+                        )
+                    },
+                    onClick = {
+                        showSortMenu = false
+                        onSortModeSelect(DrawerSortMode.ALPHABETICAL)
+                    },
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (sortMode == DrawerSortMode.CUSTOM) "✓ Ordem personalizada" else "Ordem personalizada",
+                        )
+                    },
+                    onClick = {
+                        showSortMenu = false
+                        onSortModeSelect(DrawerSortMode.CUSTOM)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("+ Nova pasta na gaveta") },
+                    onClick = {
+                        showSortMenu = false
+                        onCreateDrawerFolder()
+                    },
+                )
+            }
+        }
+
         Box(contentAlignment = Alignment.TopEnd) {
             IconButton(
                 onClick = onSettingsClick,
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(38.dp),
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_settings),
