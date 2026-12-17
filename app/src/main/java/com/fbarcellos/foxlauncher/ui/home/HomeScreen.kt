@@ -140,11 +140,12 @@ fun HomeScreen(
         is DragPayload.FromHomeFolder -> p.item.id
         else -> null
     }
+    val draggedDockAppKey = (dragController.payload as? DragPayload.FromDockApp)?.app?.componentKey
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(dragController.isDragging) {
+            .pointerInput(dragController.isInteractingWithTile) {
                 var totalDragY = 0f
                 var triggered = false
                 detectVerticalDragGestures(
@@ -153,7 +154,7 @@ fun HomeScreen(
                         triggered = false
                     },
                     onVerticalDrag = { _, dragAmount ->
-                        if (dragController.isDragging || triggered) return@detectVerticalDragGestures
+                        if (dragController.isInteractingWithTile || triggered) return@detectVerticalDragGestures
                         totalDragY += dragAmount
                         if (totalDragY < -85f) {
                             triggered = true
@@ -204,8 +205,14 @@ fun HomeScreen(
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp),
                             )
+                            val isFromDock = dragController.payload is DragPayload.FromDockApp
                             Text(
-                                text = if (highlighted) "Solte para remover da Tela Inicial" else "Arraste aqui para remover",
+                                text = when {
+                                    highlighted && isFromDock -> "Solte para remover do Dock (fica na gaveta)"
+                                    highlighted -> "Solte para remover da Home (fica na gaveta)"
+                                    isFromDock -> "Arraste aqui para remover do Dock"
+                                    else -> "Arraste aqui para devolver à gaveta"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color.White,
                                 fontWeight = FontWeight.SemiBold,
@@ -303,7 +310,7 @@ fun HomeScreen(
             // Pager Multipágina da Tela Inicial
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = !dragController.isDragging,
+                userScrollEnabled = !dragController.isInteractingWithTile,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -312,17 +319,33 @@ fun HomeScreen(
                     layout.homeItems.filter { it.page == pageIndex }
                 }
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onDoubleTap = { onDoubleTapEmptySpace() },
-                                onLongPress = { onOpenHomeMenu() },
-                            )
-                        }
-                        .padding(horizontal = 12.dp),
-                ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Camada irmã de fundo: só recebe toques em áreas REALMENTE vazias da Home!
+                    // Nunca intercepta segurar/arrastar sobre ícones, pastas ou widgets.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        if (!dragController.isInteractingWithTile) {
+                                            onDoubleTapEmptySpace()
+                                        }
+                                    },
+                                    onLongPress = {
+                                        if (!dragController.isInteractingWithTile) {
+                                            onOpenHomeMenu()
+                                        }
+                                    },
+                                )
+                            },
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                    ) {
                     // Relógio limpo no topo da Página 0 (página principal)
                     if (pageIndex == 0 && settings.showClock) {
                         HomeClockHeader(
@@ -447,6 +470,9 @@ fun HomeScreen(
                                                 badgeCount = uiState.badgeCounts[app.packageName] ?: 0,
                                                 badgeStyle = settings.badgeStyle,
                                                 dragEnabled = true,
+                                                onHoldChange = { holding ->
+                                                    dragController.isHoldingTile = holding
+                                                },
                                                 onDragStart = { pos ->
                                                     dragController.startDrag(
                                                         DragPayload.FromHomeApp(item, app),
@@ -478,6 +504,9 @@ fun HomeScreen(
                                             badgeCount = folderBadges,
                                             badgeStyle = settings.badgeStyle,
                                             dragEnabled = true,
+                                            onHoldChange = { holding ->
+                                                dragController.isHoldingTile = holding
+                                            },
                                             onDragStart = { pos ->
                                                 dragController.startDrag(
                                                     DragPayload.FromHomeFolder(item, folderApps),
@@ -513,6 +542,7 @@ fun HomeScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -569,10 +599,18 @@ fun HomeScreen(
                 badgeStyle = settings.badgeStyle,
                 themedIcons = settings.themedHomeIcons,
                 iconPackVersion = uiState.iconPackVersion,
+                draggedDockAppKey = draggedDockAppKey,
                 isDropHighlighted = dragController.isOverDock,
                 onBoundsChanged = { rect -> dragController.dockBounds = rect },
                 onAppClick = onAppClick,
                 onAppLongClick = onDockAppLongClick,
+                onHoldChange = { holding -> dragController.isHoldingTile = holding },
+                onStartDragFromDock = { app, pos ->
+                    dragController.startDrag(DragPayload.FromDockApp(app), pos)
+                },
+                onDragMoveFromDock = { pos -> dragController.updatePointer(pos) },
+                onDragEndFromDock = onHomeDragEnd,
+                onDragCancelFromDock = { dragController.cancel() },
             )
         }
     }

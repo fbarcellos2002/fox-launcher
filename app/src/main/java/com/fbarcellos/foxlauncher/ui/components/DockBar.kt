@@ -14,7 +14,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -32,10 +34,16 @@ fun DockBar(
     badgeStyle: BadgeStyle,
     themedIcons: Boolean,
     iconPackVersion: Int,
+    draggedDockAppKey: String?,
     isDropHighlighted: Boolean,
     onBoundsChanged: (androidx.compose.ui.geometry.Rect) -> Unit,
     onAppClick: (AppInfo) -> Unit,
     onAppLongClick: (AppInfo) -> Unit,
+    onHoldChange: (Boolean) -> Unit,
+    onStartDragFromDock: (AppInfo, Offset) -> Unit,
+    onDragMoveFromDock: (Offset) -> Unit,
+    onDragEndFromDock: () -> Unit,
+    onDragCancelFromDock: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(30.dp)
@@ -74,6 +82,7 @@ fun DockBar(
                 )
             } else {
                 dockApps.forEach { app ->
+                    val isDraggingThis = draggedDockAppKey == app.componentKey
                     AppIconTile(
                         app = app,
                         iconCache = iconCache,
@@ -86,7 +95,15 @@ fun DockBar(
                         iconPackVersion = iconPackVersion,
                         badgeCount = badgeCounts[app.packageName] ?: 0,
                         badgeStyle = badgeStyle,
-                        modifier = Modifier.weight(1f),
+                        dragEnabled = true,
+                        onHoldChange = onHoldChange,
+                        onDragStart = { pos -> onStartDragFromDock(app, pos) },
+                        onDragMove = onDragMoveFromDock,
+                        onDragEnd = onDragEndFromDock,
+                        onDragCancel = onDragCancelFromDock,
+                        modifier = Modifier
+                            .weight(1f)
+                            .alpha(if (isDraggingThis) 0.25f else 1f),
                     )
                 }
             }

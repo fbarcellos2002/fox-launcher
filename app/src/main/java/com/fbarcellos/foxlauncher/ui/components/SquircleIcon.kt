@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -195,8 +196,8 @@ fun NotificationBadge(
  * Gesto inteligente unificado:
  * - Toque curto -> onClick
  * - Deslizar imediato -> não consome (deixa LazyVerticalGrid / HorizontalPager rolar liso!)
- * - Segurar ~380ms e soltar sem arrastar -> onLongClick (menu de atalhos/ações)
- * - Segurar ~380ms e arrastar -> inicia Drag-and-Drop contínuo com posição em coordenadas da janela!
+ * - Segurar ~320ms e soltar sem arrastar -> onLongClick (menu de atalhos/ações)
+ * - Segurar ~320ms e arrastar -> consome imediatamente e inicia Drag-and-Drop contínuo!
  */
 @Composable
 fun Modifier.draggableTileGesture(
@@ -204,6 +205,7 @@ fun Modifier.draggableTileGesture(
     dragEnabled: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onHoldChange: (Boolean) -> Unit = {},
     onDragStart: (Offset) -> Unit = {},
     onDragMove: (Offset) -> Unit = {},
     onDragEnd: () -> Unit = {},
@@ -212,6 +214,7 @@ fun Modifier.draggableTileGesture(
     val haptic = LocalHapticFeedback.current
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongClick by rememberUpdatedState(onLongClick)
+    val currentOnHoldChange by rememberUpdatedState(onHoldChange)
     val currentOnDragStart by rememberUpdatedState(onDragStart)
     val currentOnDragMove by rememberUpdatedState(onDragMove)
     val currentOnDragEnd by rememberUpdatedState(onDragEnd)
@@ -219,14 +222,16 @@ fun Modifier.draggableTileGesture(
     val currentDragEnabled by rememberUpdatedState(dragEnabled)
 
     var itemTopLeftInRoot by remember { mutableStateOf(Offset.Zero) }
+    var isHoldingVisual by remember { mutableStateOf(false) }
 
     return this
+        .scale(if (isHoldingVisual) 0.92f else 1f)
         .onGloballyPositioned { coords ->
             itemTopLeftInRoot = coords.positionInRoot()
         }
         .pointerInput(key) {
             val touchSlop = viewConfiguration.touchSlop
-            val longPressMs = 360L
+            val longPressMs = 320L
 
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -241,6 +246,7 @@ fun Modifier.draggableTileGesture(
                         val event = awaitPointerEvent(PointerEventPass.Main)
                         val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                         if (!change.pressed) {
+                            change.consume()
                             upBeforeLongPress = true
                             break
                         }
@@ -262,44 +268,53 @@ fun Modifier.draggableTileGesture(
                     return@awaitEachGesture
                 }
 
-                // Fase 2: toque longo atingido!
+                // Fase 2: toque longo atingido! Consome todos os eventos a partir daqui.
+                down.consume()
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                isHoldingVisual = true
+                currentOnHoldChange(true)
 
-                if (!currentDragEnabled) {
-                    currentOnLongClick()
-                    return@awaitEachGesture
-                }
-
-                var startedDragging = false
-                var dragAnchor = downPos
-
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Main)
-                    val change = event.changes.firstOrNull { it.id == pointerId }
-                    if (change == null) {
-                        if (startedDragging) currentOnDragCancel()
-                        break
+                try {
+                    if (!currentDragEnabled) {
+                        currentOnLongClick()
+                        return@awaitEachGesture
                     }
 
-                    if (!change.pressed) {
-                        change.consume()
-                        if (startedDragging) {
-                            currentOnDragEnd()
-                        } else {
-                            currentOnLongClick()
+                    var startedDragging = false
+                    val dragAnchor = downPos
+                    val dragStartThreshold = (touchSlop * 0.45f).coerceAtLeast(6f)
+
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val change = event.changes.firstOrNull { it.id == pointerId }
+                        if (change == null) {
+                            if (startedDragging) currentOnDragCancel()
+                            break
                         }
-                        break
-                    }
 
-                    val dist = (change.position - dragAnchor).getDistance()
-                    if (!startedDragging && dist > touchSlop * 1.25f) {
-                        startedDragging = true
                         change.consume()
-                        currentOnDragStart(itemTopLeftInRoot + change.position)
-                    } else if (startedDragging) {
-                        change.consume()
-                        currentOnDragMove(itemTopLeftInRoot + change.position)
+
+                        if (!change.pressed) {
+                            if (startedDragging) {
+                                currentOnDragEnd()
+                            } else {
+                                currentOnLongClick()
+                            }
+                            break
+                        }
+
+                        val dist = (change.position - dragAnchor).getDistance()
+                        if (!startedDragging && dist >= dragStartThreshold) {
+                            startedDragging = true
+                            isHoldingVisual = false
+                            currentOnDragStart(itemTopLeftInRoot + change.position)
+                        } else if (startedDragging) {
+                            currentOnDragMove(itemTopLeftInRoot + change.position)
+                        }
                     }
+                } finally {
+                    isHoldingVisual = false
+                    currentOnHoldChange(false)
                 }
             }
         }
@@ -320,6 +335,7 @@ fun AppIconTile(
     badgeCount: Int = 0,
     badgeStyle: BadgeStyle = BadgeStyle.OFF,
     dragEnabled: Boolean = false,
+    onHoldChange: (Boolean) -> Unit = {},
     onDragStart: (Offset) -> Unit = {},
     onDragMove: (Offset) -> Unit = {},
     onDragEnd: () -> Unit = {},
@@ -348,6 +364,7 @@ fun AppIconTile(
                 dragEnabled = dragEnabled,
                 onClick = onClick,
                 onLongClick = onLongClick,
+                onHoldChange = onHoldChange,
                 onDragStart = onDragStart,
                 onDragMove = onDragMove,
                 onDragEnd = onDragEnd,
@@ -397,6 +414,7 @@ fun FolderIconTile(
     badgeCount: Int = 0,
     badgeStyle: BadgeStyle = BadgeStyle.OFF,
     dragEnabled: Boolean = false,
+    onHoldChange: (Boolean) -> Unit = {},
     onDragStart: (Offset) -> Unit = {},
     onDragMove: (Offset) -> Unit = {},
     onDragEnd: () -> Unit = {},
@@ -418,6 +436,7 @@ fun FolderIconTile(
                 dragEnabled = dragEnabled,
                 onClick = onClick,
                 onLongClick = onLongClick,
+                onHoldChange = onHoldChange,
                 onDragStart = onDragStart,
                 onDragMove = onDragMove,
                 onDragEnd = onDragEnd,

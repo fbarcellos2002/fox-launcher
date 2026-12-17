@@ -17,12 +17,15 @@ sealed interface DragPayload {
     data class FromDrawer(val app: AppInfo) : DragPayload
     data class FromHomeApp(val item: PlacedApp, val app: AppInfo) : DragPayload
     data class FromHomeFolder(val item: PlacedFolder, val previewApps: List<AppInfo>) : DragPayload
+    data class FromDockApp(val app: AppInfo) : DragPayload
 }
 
 @Stable
 class LauncherDragController {
     var payload by mutableStateOf<DragPayload?>(null)
         private set
+
+    var isHoldingTile by mutableStateOf(false)
 
     var pointerInRoot by mutableStateOf(Offset.Zero)
         private set
@@ -38,6 +41,9 @@ class LauncherDragController {
     val isDragging: Boolean
         get() = payload != null
 
+    val isInteractingWithTile: Boolean
+        get() = isDragging || isHoldingTile
+
     val isDraggingFromDrawer: Boolean
         get() = payload is DragPayload.FromDrawer
 
@@ -50,6 +56,7 @@ class LauncherDragController {
     val isOverDock: Boolean
         get() = payload != null &&
             payload !is DragPayload.FromHomeFolder &&
+            payload !is DragPayload.FromDockApp &&
             !dockBounds.isEmpty &&
             dockBounds.contains(pointerInRoot)
 
@@ -86,6 +93,7 @@ class LauncherDragController {
         }
 
     fun startDrag(item: DragPayload, initialRootPosition: Offset) {
+        isHoldingTile = true
         payload = item
         pointerInRoot = initialRootPosition
     }
@@ -99,11 +107,13 @@ class LauncherDragController {
     fun endDrag(): DragPayload? {
         val current = payload
         payload = null
+        isHoldingTile = false
         return current
     }
 
     fun cancel() {
         payload = null
+        isHoldingTile = false
     }
 }
 

@@ -241,6 +241,21 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+
+                    is DragPayload.FromDockApp -> {
+                        when {
+                            overRemove -> viewModel.toggleAppInDock(payload.app)
+                            hoveredCell != null -> {
+                                viewModel.dropDrawerAppOnHome(
+                                    componentKey = payload.app.componentKey,
+                                    targetPage = currentPage,
+                                    targetRow = hoveredCell.first,
+                                    targetCol = hoveredCell.second,
+                                )
+                                viewModel.toggleAppInDock(payload.app)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -682,6 +697,16 @@ class MainActivity : ComponentActivity() {
                                         onLongClick = {},
                                         iconSize = 60.dp,
                                         showLabel = false,
+                                        themed = uiState.settings.themedHomeIcons,
+                                        iconPackVersion = uiState.iconPackVersion,
+                                    )
+                                }
+
+                                is DragPayload.FromDockApp -> {
+                                    SquircleAppIcon(
+                                        app = activeDrag.app,
+                                        iconCache = viewModel.iconCache,
+                                        size = 60.dp,
                                         themed = uiState.settings.themedHomeIcons,
                                         iconPackVersion = uiState.iconPackVersion,
                                     )
