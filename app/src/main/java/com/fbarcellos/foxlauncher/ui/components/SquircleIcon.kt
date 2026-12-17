@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -57,18 +56,9 @@ import com.fbarcellos.foxlauncher.ui.theme.FoxOrange
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Superelipse (Squircle) inspirada nos ícones da Samsung One UI.
+ * Quadrado com bordas arredondadas proporcional ao tamanho do ícone.
  */
-val SquircleShape = GenericShape { size, _ ->
-    val w = size.width
-    val h = size.height
-    moveTo(w * 0.5f, 0f)
-    cubicTo(w * 0.90f, 0f, w, h * 0.10f, w, h * 0.5f)
-    cubicTo(w, h * 0.90f, w * 0.90f, h, w * 0.5f, h)
-    cubicTo(w * 0.10f, h, 0f, h * 0.90f, 0f, h * 0.5f)
-    cubicTo(0f, h * 0.10f, w * 0.10f, 0f, w * 0.5f, 0f)
-    close()
-}
+val SquircleShape = RoundedCornerShape(percent = 24)
 
 @Composable
 fun SquircleAppIcon(

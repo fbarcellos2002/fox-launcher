@@ -1,11 +1,12 @@
 package com.fbarcellos.foxlauncher.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,30 +47,36 @@ fun DockBar(
     onDragCancelFromDock: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(30.dp)
-    val borderColor = if (isDropHighlighted) FoxOrange else Color.White.copy(alpha = 0.16f)
-    val borderWidth = if (isDropHighlighted) 2.dp else 0.8.dp
-    val bgAlpha = if (isDropHighlighted) 0.45f else 0.28f
+    val dividerColor = if (isDropHighlighted) FoxOrange else Color.White.copy(alpha = 0.24f)
+    val dividerHeight = if (isDropHighlighted) 2.dp else 0.75.dp
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
             .onGloballyPositioned { coords -> onBoundsChanged(coords.boundsInRoot()) },
-        contentAlignment = Alignment.Center,
     ) {
+        // Linha fina separando a barra fixa inferior da página da Home
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .height(dividerHeight)
+                .clip(RoundedCornerShape(50))
+                .background(dividerColor),
+        )
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(shape)
-                .background(Color.Black.copy(alpha = bgAlpha))
-                .border(
-                    width = borderWidth,
-                    color = borderColor,
-                    shape = shape,
+                .then(
+                    if (isDropHighlighted) {
+                        Modifier.background(FoxOrange.copy(alpha = 0.14f))
+                    } else {
+                        Modifier
+                    },
                 )
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
