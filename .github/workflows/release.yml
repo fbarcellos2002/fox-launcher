@@ -1,0 +1,130 @@
+name: Release APK - Fox Launcher
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versão da release (ex.: 1.0.0 ou v1.0.0)'
+        required: true
+        type: string
+      release_notes:
+        description: 'Notas da versão (opcional; se vazio, gera automaticamente)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Compilar APK Assinado e Publicar Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Definir versão e tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW_VERSION="${{ github.event.inputs.version }}"
+          else
+            RAW_VERSION="${GITHUB_REF_NAME}"
+          fi
+
+          VERSION_NAME="${RAW_VERSION#v}"
+          VERSION_NAME="${VERSION_NAME#V}"
+          TAG_NAME="v${VERSION_NAME}"
+
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Versão resolvida: ${VERSION_NAME} (tag ${TAG_NAME})"
+
+      - name: Configurar JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configurar Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Preparar keystore de assinatura
+        id: signing
+        shell: bash
+        env:
+          FOX_KEYSTORE_BASE64: ${{ secrets.FOX_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$FOX_KEYSTORE_BASE64" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/fox-release.jks"
+            printf '%s' "$FOX_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            echo "keystore_path=${KEYSTORE_FILE}" >> "$GITHUB_OUTPUT"
+            echo "Keystore de release carregada com sucesso."
+          else
+            echo "keystore_path=" >> "$GITHUB_OUTPUT"
+            echo "Aviso: Secrets de assinatura não configurados; usando assinatura debug."
+          fi
+
+      - name: Compilar APK de Release
+        env:
+          FOX_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          FOX_KEYSTORE_PASSWORD: ${{ secrets.FOX_KEYSTORE_PASSWORD }}
+          FOX_KEY_ALIAS: ${{ secrets.FOX_KEY_ALIAS }}
+          FOX_KEY_PASSWORD: ${{ secrets.FOX_KEY_PASSWORD }}
+        run: gradle assembleRelease -PversionName="${{ steps.meta.outputs.version_name }}" --stacktrace
+
+      - name: Preparar artefatos (APK e SHA-256)
+        id: artifacts
+        shell: bash
+        run: |
+          mkdir -p release-dist
+          SRC_APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$SRC_APK" ]; then
+            SRC_APK="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
+          fi
+
+          OUT_APK="release-dist/FoxLauncher-${{ steps.meta.outputs.tag_name }}.apk"
+          cp "$SRC_APK" "$OUT_APK"
+
+          (
+            cd release-dist
+            sha256sum "FoxLauncher-${{ steps.meta.outputs.tag_name }}.apk" > sha256.txt
+          )
+
+          echo "apk_path=${OUT_APK}" >> "$GITHUB_OUTPUT"
+          echo "sha_path=release-dist/sha256.txt" >> "$GITHUB_OUTPUT"
+          ls -lh release-dist
+
+      - name: Publicar GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
+          APK_PATH: ${{ steps.artifacts.outputs.apk_path }}
+          SHA_PATH: ${{ steps.artifacts.outputs.sha_path }}
+          CUSTOM_NOTES: ${{ github.event.inputs.release_notes }}
+        shell: bash
+        run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            echo "Release $TAG_NAME já existe; atualizando arquivos..."
+            gh release upload "$TAG_NAME" "$APK_PATH" "$SHA_PATH" --clobber
+          else
+            if [ -n "$CUSTOM_NOTES" ]; then
+              gh release create "$TAG_NAME" "$APK_PATH" "$SHA_PATH" \
+                --title "$TAG_NAME" \
+                --notes "$CUSTOM_NOTES"
+            else
+              gh release create "$TAG_NAME" "$APK_PATH" "$SHA_PATH" \
+                --title "$TAG_NAME" \
+                --generate-notes
+            fi
+          fi

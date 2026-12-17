@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Orelha esquerda -->
+    <path
+        android:fillColor="#E04E14"
+        android:pathData="M31,52 L34,30 C34.3,28.4 36.1,27.8 37.3,28.8 L49,39 Z" />
+    <path
+        android:fillColor="#FFE5D4"
+        android:pathData="M34.5,47.5 L36.3,34 C36.5,33.2 37.4,33 38,33.5 L45.5,40.2 Z" />
+
+    <!-- Orelha direita -->
+    <path
+        android:fillColor="#E04E14"
+        android:pathData="M77,52 L74,30 C73.7,28.4 71.9,27.8 70.7,28.8 L59,39 Z" />
+    <path
+        android:fillColor="#FFE5D4"
+        android:pathData="M73.5,47.5 L71.7,34 C71.5,33.2 70.6,33 70,33.5 L62.5,40.2 Z" />
+
+    <!-- Cabeça principal da raposa -->
+    <path
+        android:fillColor="#FF6B2B"
+        android:pathData="M54,37.5 C64.5,37.5 74.5,43.5 79.5,55 C81.5,59.8 69.5,71.8 54,77.5 C38.5,71.8 26.5,59.8 28.5,55 C33.5,43.5 43.5,37.5 54,37.5 Z" />
+
+    <!-- Luz suave na testa -->
+    <path
+        android:fillAlpha="0.28"
+        android:fillColor="#FFA066"
+        android:pathData="M54,37.5 C58.5,37.5 62.5,40.5 64.5,46 L54,67 L43.5,46 C45.5,40.5 49.5,37.5 54,37.5 Z" />
+
+    <!-- Bochecha creme esquerda -->
+    <path
+        android:fillColor="#FFF5EE"
+        android:pathData="M28.5,55 C34.5,54 44.5,58 51.2,69 L54,77.5 C38.5,71.8 26.5,59.8 28.5,55 Z" />
+
+    <!-- Bochecha creme direita -->
+    <path
+        android:fillColor="#FFF5EE"
+        android:pathData="M79.5,55 C73.5,54 63.5,58 56.8,69 L54,77.5 C69.5,71.8 81.5,59.8 79.5,55 Z" />
+
+    <!-- Olho esquerdo -->
+    <path
+        android:fillColor="#1C1412"
+        android:pathData="M43.5,53.2 A2.7,2.7 0 1,0 43.5,58.6 A2.7,2.7 0 1,0 43.5,53.2 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M44.4,54.3 A0.85,0.85 0 1,0 44.4,56 A0.85,0.85 0 1,0 44.4,54.3 Z" />
+
+    <!-- Olho direito -->
+    <path
+        android:fillColor="#1C1412"
+        android:pathData="M64.5,53.2 A2.7,2.7 0 1,0 64.5,58.6 A2.7,2.7 0 1,0 64.5,53.2 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M65.4,54.3 A0.85,0.85 0 1,0 65.4,56 A0.85,0.85 0 1,0 65.4,54.3 Z" />
+
+    <!-- Narizinho -->
+    <path
+        android:fillColor="#1C1412"
+        android:pathData="M49.8,72.4 C51.2,71.2 56.8,71.2 58.2,72.4 C59,73.1 56.3,77.5 54,77.5 C51.7,77.5 49,73.1 49.8,72.4 Z" />
+</vector>

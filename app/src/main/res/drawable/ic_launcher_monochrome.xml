@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Silhueta monocromática minimalista para Ícones Temáticos (Android 13+) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M31,52 L34,30 C34.3,28.4 36.1,27.8 37.3,28.8 L48,38.2 C50,37.7 52,37.5 54,37.5 C56,37.5 58,37.7 60,38.2 L70.7,28.8 C71.9,27.8 73.7,28.4 74,30 L77,52 L79.5,55 C81.5,59.8 69.5,71.8 54,77.5 C38.5,71.8 26.5,59.8 28.5,55 Z M43.5,53.2 A2.7,2.7 0 1,0 43.5,58.6 A2.7,2.7 0 1,0 43.5,53.2 Z M64.5,53.2 A2.7,2.7 0 1,0 64.5,58.6 A2.7,2.7 0 1,0 64.5,53.2 Z M50.5,72.6 C51.7,71.6 56.3,71.6 57.5,72.6 C58.1,73.2 55.9,76.3 54,76.3 C52.1,76.3 49.9,73.2 50.5,72.6 Z" />
+</vector>
