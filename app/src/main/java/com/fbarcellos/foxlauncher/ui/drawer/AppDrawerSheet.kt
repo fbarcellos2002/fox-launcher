@@ -1,5 +1,6 @@
 package com.fbarcellos.foxlauncher.ui.drawer
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -36,9 +37,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,8 +49,14 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
@@ -153,6 +162,54 @@ fun AppDrawerSheet(
         searchQuery.isBlank() &&
         entries.isNotEmpty()
 
+    val dismissThresholdPx = with(LocalDensity.current) { 88.dp.toPx() }
+    var pullDownOffsetPx by remember { mutableFloatStateOf(0f) }
+    val animatedPullOffset by animateFloatAsState(
+        targetValue = pullDownOffsetPx,
+        label = "drawerPullDown",
+    )
+    val draggingToHomeState by rememberUpdatedState(isDraggingToHome)
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+
+    // Captura arrasto para baixo quando a lista vertical chega ao topo (ou na busca)
+    val drawerDismissNestedScroll = remember(dismissThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (pullDownOffsetPx > 0f && available.y < 0f) {
+                    val next = (pullDownOffsetPx + available.y).coerceAtLeast(0f)
+                    val consumedY = next - pullDownOffsetPx
+                    pullDownOffsetPx = next
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f && !draggingToHomeState) {
+                    pullDownOffsetPx = (pullDownOffsetPx + available.y)
+                        .coerceAtMost(dismissThresholdPx * 2.4f)
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (pullDownOffsetPx > 0f) {
+                    val shouldDismiss = pullDownOffsetPx >= dismissThresholdPx ||
+                        (pullDownOffsetPx > dismissThresholdPx * 0.35f && available.y > 600f)
+                    pullDownOffsetPx = 0f
+                    if (shouldDismiss) currentOnDismiss()
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
     val searchBarBlock: @Composable () -> Unit = {
         DrawerSearchBar(
             query = searchQuery,
@@ -181,29 +238,40 @@ fun AppDrawerSheet(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    translationY = if (isDraggingToHome) 0f else animatedPullOffset * 0.55f
+                }
                 .background(MaterialTheme.colorScheme.background.copy(alpha = scrimAlpha))
+                .nestedScroll(drawerDismissNestedScroll)
+                .pointerInput(dismissThresholdPx) {
+                    detectVerticalDragGestures(
+                        onDragStart = { pullDownOffsetPx = 0f },
+                        onVerticalDrag = { _, dragAmount ->
+                            if (draggingToHomeState) return@detectVerticalDragGestures
+                            if (dragAmount > 0f || pullDownOffsetPx > 0f) {
+                                pullDownOffsetPx = (pullDownOffsetPx + dragAmount)
+                                    .coerceIn(0f, dismissThresholdPx * 2.4f)
+                            }
+                        },
+                        onDragEnd = {
+                            val shouldDismiss = pullDownOffsetPx >= dismissThresholdPx
+                            pullDownOffsetPx = 0f
+                            if (shouldDismiss && !draggingToHomeState) {
+                                currentOnDismiss()
+                            }
+                        },
+                        onDragCancel = { pullDownOffsetPx = 0f },
+                    )
+                }
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 14.dp),
         ) {
-            // Alça superior (arrastar para baixo fecha a gaveta)
+            // Alça visual superior indicando que dá para arrastar para baixo
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .pointerInput(Unit) {
-                        var totalDrag = 0f
-                        detectVerticalDragGestures(
-                            onDragStart = { totalDrag = 0f },
-                            onVerticalDrag = { _, dragAmount ->
-                                totalDrag += dragAmount
-                                if (totalDrag > 90f) {
-                                    onDismiss()
-                                    totalDrag = 0f
-                                }
-                            },
-                        )
-                    }
                     .padding(top = 8.dp, bottom = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
