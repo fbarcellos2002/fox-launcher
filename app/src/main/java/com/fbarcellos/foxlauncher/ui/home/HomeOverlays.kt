@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
+import com.fbarcellos.foxlauncher.data.model.FolderStyle
 import com.fbarcellos.foxlauncher.ui.components.DragPayload
 import com.fbarcellos.foxlauncher.ui.components.FolderIconTile
 import com.fbarcellos.foxlauncher.ui.components.LauncherDragController
@@ -45,6 +46,7 @@ fun DragPreviewOverlay(
     dragController: LauncherDragController,
     iconCache: IconMemoryCache,
     iconPackVersion: Int,
+    folderStyle: FolderStyle = FolderStyle.TRANSLUCENT,
 ) {
     val activeDrag = dragController.payload ?: return
     val density = LocalDensity.current
@@ -103,6 +105,7 @@ fun DragPreviewOverlay(
                     iconSize = 60.dp,
                     showLabel = false,
                     iconPackVersion = iconPackVersion,
+                    folderStyle = folderStyle,
                 )
             }
 
@@ -133,9 +136,12 @@ fun HomeQuickMenuSheet(
     hasWidgets: Boolean,
     canRemoveCurrentPage: Boolean,
     isDefaultLauncher: Boolean,
+    isHomeLayoutLocked: Boolean,
     onSetDefaultLauncher: () -> Unit,
     onAddWidget: () -> Unit,
     onEditWidgets: () -> Unit,
+    onOpenPageManager: () -> Unit,
+    onToggleLockHomeLayout: () -> Unit,
     onAddPage: () -> Unit,
     onRemoveCurrentPage: () -> Unit,
     onWallpaper: () -> Unit,
@@ -163,19 +169,21 @@ fun HomeQuickMenuSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                QuickMenuTile(
-                    iconRes = R.drawable.ic_widgets,
-                    label = "Widgets",
-                    onClick = onAddWidget,
-                    modifier = Modifier.weight(1f),
-                )
-                if (hasWidgets) {
+                if (!isHomeLayoutLocked) {
                     QuickMenuTile(
-                        iconRes = R.drawable.ic_stack,
-                        label = "Ajustar",
-                        onClick = onEditWidgets,
+                        iconRes = R.drawable.ic_widgets,
+                        label = "Widgets",
+                        onClick = onAddWidget,
                         modifier = Modifier.weight(1f),
                     )
+                    if (hasWidgets) {
+                        QuickMenuTile(
+                            iconRes = R.drawable.ic_stack,
+                            label = "Ajustar",
+                            onClick = onEditWidgets,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
                 QuickMenuTile(
                     iconRes = R.drawable.ic_wallpaper,
@@ -196,27 +204,42 @@ fun HomeQuickMenuSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 QuickMenuTile(
-                    iconRes = R.drawable.ic_add,
-                    label = "Nova página",
-                    onClick = onAddPage,
+                    iconRes = R.drawable.ic_home,
+                    label = "Páginas",
+                    onClick = onOpenPageManager,
                     modifier = Modifier.weight(1f),
                 )
-                if (canRemoveCurrentPage) {
+                QuickMenuTile(
+                    iconRes = R.drawable.ic_lock,
+                    label = if (isHomeLayoutLocked) "Destravar" else "Travar",
+                    onClick = onToggleLockHomeLayout,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!isHomeLayoutLocked) {
                     QuickMenuTile(
-                        iconRes = R.drawable.ic_delete,
-                        label = "Remover pág.",
-                        onClick = onRemoveCurrentPage,
+                        iconRes = R.drawable.ic_add,
+                        label = "Nova pág.",
+                        onClick = onAddPage,
                         modifier = Modifier.weight(1f),
                     )
+                    if (canRemoveCurrentPage) {
+                        QuickMenuTile(
+                            iconRes = R.drawable.ic_delete,
+                            label = "Remover",
+                            onClick = onRemoveCurrentPage,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
-                if (!isDefaultLauncher) {
-                    QuickMenuTile(
-                        iconRes = R.drawable.ic_home,
-                        label = "Tornar padrão",
-                        onClick = onSetDefaultLauncher,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+            }
+
+            if (!isDefaultLauncher) {
+                QuickMenuTile(
+                    iconRes = R.drawable.ic_home,
+                    label = "Definir Fox Launcher como padrão",
+                    onClick = onSetDefaultLauncher,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }

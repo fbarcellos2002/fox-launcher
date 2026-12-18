@@ -7,6 +7,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -49,6 +51,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -73,6 +76,7 @@ import com.fbarcellos.foxlauncher.data.model.PlacedApp
 import com.fbarcellos.foxlauncher.data.model.PlacedFolder
 import com.fbarcellos.foxlauncher.data.model.PlacedWidgetStack
 import com.fbarcellos.foxlauncher.data.model.QuickNote
+import com.fbarcellos.foxlauncher.data.model.TaskList
 import com.fbarcellos.foxlauncher.ui.components.AppIconTile
 import com.fbarcellos.foxlauncher.ui.components.DockBar
 import com.fbarcellos.foxlauncher.ui.components.DragPayload
@@ -99,9 +103,10 @@ fun HomeScreen(
     onOpenDrawer: () -> Unit,
     onDrawerDragDelta: (Float) -> Unit,
     onDrawerDragEnd: (Float) -> Unit,
-    onExpandNotifications: () -> Unit,
+    onSwipeDownAction: () -> Unit,
+    onOpenPageManager: () -> Unit,
     onOpenHomeMenu: () -> Unit,
-    onAppClick: (AppInfo) -> Unit,
+    onAppClick: (AppInfo, Rect?) -> Unit,
     onHomeAppLongClick: (AppInfo) -> Unit,
     onDockAppLongClick: (AppInfo) -> Unit,
     onFolderClick: (PlacedFolder) -> Unit,
@@ -119,22 +124,28 @@ fun HomeScreen(
     onUpdateNote: (String, String, String) -> Unit,
     onToggleNotePin: (String) -> Unit,
     onDeleteNote: (String) -> Unit,
+    onRestoreNote: (QuickNote) -> Unit,
     onCreateTaskList: (onCreated: (String) -> Unit) -> Unit,
     onRenameTaskList: (String, String) -> Unit,
     onToggleTaskListPin: (String) -> Unit,
     onDeleteTaskList: (String) -> Unit,
+    onRestoreTaskList: (TaskList) -> Unit,
     onAddTaskToList: (String?, String, (String) -> Unit) -> Unit,
     onToggleTaskInList: (String, String) -> Unit,
     onDeleteTaskInList: (String, String) -> Unit,
     onClearCompletedTasksInList: (String) -> Unit,
     onExportNote: (QuickNote, NoteExportFormat) -> Unit,
     onPrintNote: (QuickNote) -> Unit,
+    onShareNote: (QuickNote) -> Unit,
+    notesNavRequest: Pair<Boolean, String>? = null,
+    onNotesNavConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val settings = uiState.settings
     val layout = uiState.layout
     val hasLeftPage = settings.leftPageMode != LeftPageMode.OFF
     val mainPagerIndex = if (hasLeftPage) 1 else 0
+    val defaultHomePagerIndex = mainPagerIndex + layout.defaultHomePageIndex.coerceIn(0, (layout.pageCount - 1).coerceAtLeast(0))
     val totalPagerPages = layout.pageCount.coerceAtLeast(1) + if (hasLeftPage) 1 else 0
     val isNotesEnabled = settings.leftPageMode == LeftPageMode.NOTES
     val isOnNotesPage by remember(isNotesEnabled, pagerState) {
@@ -185,14 +196,43 @@ fun HomeScreen(
     val currentIsOnNotesPage by rememberUpdatedState(isOnNotesPage)
     val currentOnDrawerDragDelta by rememberUpdatedState(onDrawerDragDelta)
     val currentOnDrawerDragEnd by rememberUpdatedState(onDrawerDragEnd)
-    val currentOnExpandNotifications by rememberUpdatedState(onExpandNotifications)
+    val currentOnSwipeDownAction by rememberUpdatedState(onSwipeDownAction)
+    val currentOnOpenPageManager by rememberUpdatedState(onOpenPageManager)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(Unit) {
+                // Gesto de pinça para dentro (2 dedos) abre a Visão Geral de Páginas estilo One UI
+                awaitEachGesture {
+                    var cumulativeZoom = 1f
+                    var triggered = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressedCount = event.changes.count { it.pressed }
+                        if (pressedCount == 0) break
+                        if (pressedCount >= 2 &&
+                            !triggered &&
+                            currentInteractable &&
+                            !currentIsOnNotesPage &&
+                            !dragController.isInteractingWithTile
+                        ) {
+                            val zoomChange = event.calculateZoom()
+                            if (zoomChange != 1f) {
+                                cumulativeZoom *= zoomChange
+                                if (cumulativeZoom < 0.80f) {
+                                    triggered = true
+                                    event.changes.forEach { it.consume() }
+                                    currentOnOpenPageManager()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .pointerInput(Unit) {
                 val velocityTracker = VelocityTracker()
-                var gestureMode = 0 // 0 = neutro, 1 = abrindo gaveta 1:1, -1 = notificações
+                var gestureMode = 0 // 0 = neutro, 1 = abrindo gaveta 1:1, -1 = ação deslizar p/ baixo
                 var totalDragY = 0f
                 detectVerticalDragGestures(
                     onDragStart = {
@@ -219,7 +259,7 @@ fun HomeScreen(
                             currentOnDrawerDragDelta(-totalDragY / dragRangePx)
                         } else if (totalDragY > 80f) {
                             gestureMode = -1
-                            currentOnExpandNotifications()
+                            currentOnSwipeDownAction()
                         }
                     },
                     onDragEnd = {
@@ -291,16 +331,21 @@ fun HomeScreen(
                             onUpdateNote = onUpdateNote,
                             onToggleNotePin = onToggleNotePin,
                             onDeleteNote = onDeleteNote,
+                            onRestoreNote = onRestoreNote,
                             onCreateTaskList = onCreateTaskList,
                             onRenameTaskList = onRenameTaskList,
                             onToggleTaskListPin = onToggleTaskListPin,
                             onDeleteTaskList = onDeleteTaskList,
+                            onRestoreTaskList = onRestoreTaskList,
                             onAddTaskToList = onAddTaskToList,
                             onToggleTaskInList = onToggleTaskInList,
                             onDeleteTaskInList = onDeleteTaskInList,
                             onClearCompletedTasksInList = onClearCompletedTasksInList,
                             onExportNote = onExportNote,
                             onPrintNote = onPrintNote,
+                            onShareNote = onShareNote,
+                            externalSelectionRequest = notesNavRequest,
+                            onExternalSelectionConsumed = onNotesNavConsumed,
                             modifier = Modifier
                                 .navigationBarsPadding()
                                 .padding(bottom = 24.dp),
@@ -418,7 +463,8 @@ fun HomeScreen(
                                             AppIconTile(
                                                 app = app,
                                                 iconCache = iconCache,
-                                                onClick = { onAppClick(app) },
+                                                onClick = { onAppClick(app, null) },
+                                                onClickWithBounds = { bounds -> onAppClick(app, bounds) },
                                                 onLongClick = { onHomeAppLongClick(app) },
                                                 iconSize = iconSize,
                                                 showLabel = showLabelsNow,
@@ -426,7 +472,7 @@ fun HomeScreen(
                                                 iconPackVersion = uiState.iconPackVersion,
                                                 badgeCount = uiState.badgeCounts[app.packageName] ?: 0,
                                                 badgeStyle = settings.badgeStyle,
-                                                dragEnabled = true,
+                                                dragEnabled = !settings.lockHomeLayout,
                                                 onHoldChange = { holding ->
                                                     dragController.isHoldingTile = holding
                                                 },
@@ -463,7 +509,8 @@ fun HomeScreen(
                                             iconPackVersion = uiState.iconPackVersion,
                                             badgeCount = folderBadges,
                                             badgeStyle = settings.badgeStyle,
-                                            dragEnabled = true,
+                                            folderStyle = settings.folderStyle,
+                                            dragEnabled = !settings.lockHomeLayout,
                                             onHoldChange = { holding ->
                                                 dragController.isHoldingTile = holding
                                             },
@@ -480,7 +527,8 @@ fun HomeScreen(
                                     }
 
                                     is PlacedWidgetStack -> {
-                                        val isEditingThis = editingWidgetStackId == "ALL" || editingWidgetStackId == item.id
+                                        val isEditingThis = !settings.lockHomeLayout &&
+                                            (editingWidgetStackId == "ALL" || editingWidgetStackId == item.id)
                                         WidgetStackCard(
                                             stack = item,
                                             appWidgetHost = appWidgetHost,
@@ -489,7 +537,9 @@ fun HomeScreen(
                                             cellWidthPx = cellWPx,
                                             cellHeightPx = cellHPx,
                                             onEnterEditMode = {
-                                                if (interactable) onEnterWidgetEditMode(item.id)
+                                                if (interactable && !settings.lockHomeLayout) {
+                                                    onEnterWidgetEditMode(item.id)
+                                                }
                                             },
                                             onWidgetInteraction = onWidgetEditInteraction,
                                             onHoldChange = { holding ->
@@ -565,7 +615,7 @@ fun HomeScreen(
                                     )
                                 }
 
-                                idx == mainPagerIndex -> {
+                                idx == defaultHomePagerIndex -> {
                                     Icon(
                                         painter = painterResource(R.drawable.ic_home),
                                         contentDescription = "Página principal",
@@ -931,7 +981,7 @@ private fun HomeDockSection(
     iconCache: IconMemoryCache,
     draggedDockAppKey: String?,
     interactable: Boolean,
-    onAppClick: (AppInfo) -> Unit,
+    onAppClick: (AppInfo, Rect?) -> Unit,
     onDockAppLongClick: (AppInfo) -> Unit,
     onHomeDragEnd: () -> Unit,
 ) {
@@ -954,8 +1004,9 @@ private fun HomeDockSection(
         isDropHighlighted = dragController.isOverDock,
         isDraggingFromDock = isDraggingFromDock,
         hoveredSlotIndex = hoveredDockSlot,
+        lockHomeLayout = settings.lockHomeLayout,
         onBoundsChanged = { rect -> dragController.dockBounds = rect },
-        onAppClick = { if (interactable) onAppClick(it) },
+        onAppClick = { app, bounds -> if (interactable) onAppClick(app, bounds) },
         onAppLongClick = { if (interactable) onDockAppLongClick(it) },
         onHoldChange = { holding -> dragController.isHoldingTile = holding },
         onStartDragFromDock = { app, pos ->

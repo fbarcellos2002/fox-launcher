@@ -97,6 +97,33 @@
                 android:resource="@xml/fox_clock_widget_info" />
         </receiver>
 
+        <!-- Widget nativo Relógio & Saudação sincronizado com a paleta do Fox Launcher -->
+        <receiver
+            android:name=".widget.FoxHeroClockWidgetProvider"
+            android:exported="true"
+            android:label="@string/fox_hero_clock_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/fox_hero_clock_widget_info" />
+        </receiver>
+
+        <!-- Widget nativo interativo de Notas & Tarefas (marcar tarefas direto da Home) -->
+        <receiver
+            android:name=".widget.FoxNotesTasksWidgetProvider"
+            android:exported="true"
+            android:label="@string/fox_notes_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.fbarcellos.foxlauncher.widget.ACTION_TOGGLE_TASK" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/fox_notes_tasks_widget_info" />
+        </receiver>
+
         <!-- FileProvider seguro para instalar o APK de atualização baixado em cacheDir/updates -->
         <provider
             android:name="androidx.core.content.FileProvider"

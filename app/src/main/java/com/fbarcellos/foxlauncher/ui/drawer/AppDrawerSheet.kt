@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -34,6 +35,9 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -52,7 +56,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -62,13 +68,17 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
+import com.fbarcellos.foxlauncher.data.MathEvaluator
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 import com.fbarcellos.foxlauncher.data.model.ColorSource
 import com.fbarcellos.foxlauncher.data.model.CompatibilityProfile
@@ -76,9 +86,12 @@ import com.fbarcellos.foxlauncher.data.model.DrawerFolder
 import com.fbarcellos.foxlauncher.data.model.DrawerMode
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
 import com.fbarcellos.foxlauncher.data.model.LauncherSettings
+import com.fbarcellos.foxlauncher.data.model.QuickNote
 import com.fbarcellos.foxlauncher.data.model.SearchBarPosition
+import com.fbarcellos.foxlauncher.data.model.TaskList
 import com.fbarcellos.foxlauncher.ui.components.AppIconTile
 import com.fbarcellos.foxlauncher.ui.components.FolderIconTile
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -104,6 +117,9 @@ private val ALPHABET_LETTERS = listOf('#') + ('A'..'Z').toList()
 fun AppDrawerSheet(
     entries: List<DrawerEntry>,
     allVisibleApps: List<AppInfo>,
+    recentApps: List<AppInfo>,
+    notes: List<QuickNote>,
+    taskLists: List<TaskList>,
     letterIndexMap: Map<Char, Int>,
     settings: LauncherSettings,
     iconCache: IconMemoryCache,
@@ -111,10 +127,11 @@ fun AppDrawerSheet(
     badgeCounts: Map<String, Int>,
     hasUpdateAvailable: Boolean,
     isDraggingToHome: Boolean,
+    focusSearchTick: Int,
     drawerProgress: () -> Float,
     onDrawerDragDelta: (Float) -> Unit,
     onDrawerDragEnd: (Float) -> Unit,
-    onAppClick: (AppInfo) -> Unit,
+    onAppClick: (AppInfo, Rect?) -> Unit,
     onAppLongClick: (AppInfo) -> Unit,
     onFolderClick: (DrawerFolder) -> Unit,
     onFolderLongClick: (DrawerFolder) -> Unit,
@@ -124,6 +141,11 @@ fun AppDrawerSheet(
     onDragCancelToHome: () -> Unit,
     onSortModeSelect: (DrawerSortMode) -> Unit,
     onCreateDrawerFolder: (String) -> Unit,
+    onCopyMathResult: (String) -> Unit,
+    onOpenNoteFromSearch: (String) -> Unit,
+    onOpenTaskListFromSearch: (String) -> Unit,
+    onWebSearch: (String) -> Unit,
+    onPlayStoreSearch: (String) -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -135,7 +157,16 @@ fun AppDrawerSheet(
     val gridState = rememberLazyGridState()
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val searchFocusRequester = remember { FocusRequester() }
     val currentDrawerProgress by rememberUpdatedState(drawerProgress)
+
+    // Foca a barra de pesquisa automaticamente quando aberta pelo gesto "Buscar apps"
+    LaunchedEffect(focusSearchTick) {
+        if (focusSearchTick > 0) {
+            delay(140L)
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
 
     // Limpa busca, teclado e bolha A-Z automaticamente quando a gaveta termina de fechar (0 recomposições ao abrir)
     LaunchedEffect(Unit) {
@@ -151,15 +182,40 @@ fun AppDrawerSheet(
             }
     }
 
-    val searchFilteredApps = remember(allVisibleApps, searchQuery) {
-        val trimmed = searchQuery.trim()
-        if (trimmed.isEmpty()) {
+    val trimmedQuery = searchQuery.trim()
+    val mathResult = remember(trimmedQuery) { MathEvaluator.evaluateOrNull(trimmedQuery) }
+
+    val searchFilteredApps = remember(allVisibleApps, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) {
             emptyList()
         } else {
             allVisibleApps.filter {
-                it.label.contains(trimmed, ignoreCase = true) ||
-                    it.packageName.contains(trimmed, ignoreCase = true)
+                it.label.contains(trimmedQuery, ignoreCase = true) ||
+                    it.originalLabel.contains(trimmedQuery, ignoreCase = true) ||
+                    it.packageName.contains(trimmedQuery, ignoreCase = true)
             }
+        }
+    }
+
+    val searchMatchingNotes = remember(notes, trimmedQuery) {
+        if (trimmedQuery.length < 2) {
+            emptyList()
+        } else {
+            notes.filter {
+                it.title.contains(trimmedQuery, ignoreCase = true) ||
+                    it.content.contains(trimmedQuery, ignoreCase = true)
+            }.take(4)
+        }
+    }
+
+    val searchMatchingTaskLists = remember(taskLists, trimmedQuery) {
+        if (trimmedQuery.length < 2) {
+            emptyList()
+        } else {
+            taskLists.filter { list ->
+                list.title.contains(trimmedQuery, ignoreCase = true) ||
+                    list.tasks.any { it.text.contains(trimmedQuery, ignoreCase = true) }
+            }.take(4)
         }
     }
 
@@ -180,8 +236,13 @@ fun AppDrawerSheet(
     val showAlphaBar = settings.drawerMode == DrawerMode.VERTICAL &&
         settings.drawerSortMode == DrawerSortMode.ALPHABETICAL &&
         settings.showAlphabetIndex &&
-        searchQuery.isBlank() &&
+        trimmedQuery.isEmpty() &&
         entries.isNotEmpty()
+    val showRecentsStrip = settings.showRecentAppsInDrawer &&
+        trimmedQuery.isEmpty() &&
+        recentApps.isNotEmpty() &&
+        !isLandscape
+    val allowDragToHome = !settings.lockHomeLayout
 
     val dragRangePx = with(LocalDensity.current) {
         (config.screenHeightDp.dp.toPx() * 0.45f).coerceAtLeast(300f)
@@ -191,8 +252,6 @@ fun AppDrawerSheet(
     val currentOnDragDelta by rememberUpdatedState(onDrawerDragDelta)
     val currentOnDragEnd by rememberUpdatedState(onDrawerDragEnd)
 
-    // Fecha a gaveta acompanhando o dedo 1:1 quando a lista vertical chega ao topo (ou na busca),
-    // sem nunca interferir enquanto o usuário segura/arrasta um app para a Tela Inicial!
     val drawerDismissNestedScroll = remember(dragRangePx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -246,7 +305,11 @@ fun AppDrawerSheet(
                 sortMode = settings.drawerSortMode,
                 onQueryChange = { searchQuery = it },
                 onSearchSubmit = {
-                    searchFilteredApps.firstOrNull()?.let { first -> onAppClick(first) }
+                    when {
+                        mathResult != null -> onCopyMathResult(mathResult.copyableValue)
+                        searchFilteredApps.isNotEmpty() -> onAppClick(searchFilteredApps.first(), null)
+                        trimmedQuery.isNotEmpty() -> onWebSearch(trimmedQuery)
+                    }
                 },
                 onSortModeSelect = onSortModeSelect,
                 onCreateDrawerFolder = {
@@ -255,12 +318,11 @@ fun AppDrawerSheet(
                 },
                 hasUpdateAvailable = hasUpdateAvailable,
                 onSettingsClick = onSettingsClick,
+                focusRequester = searchFocusRequester,
             )
         }
     }
 
-    // Mantém estrutura fixa de Modifiers (clickable com enabled) para NUNCA cancelar o ponteiro
-    // durante o arrasto de um app da gaveta para a Tela Inicial!
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -339,33 +401,113 @@ fun AppDrawerSheet(
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
+            // Fileira opcional de apps abertos recentemente pelo Fox Launcher
+            if (showRecentsStrip) {
+                val stripApps = recentApps.take(effectiveGridColumns.coerceAtMost(5))
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        Text(
+                            text = "Recentes",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 6.dp, bottom = 4.dp),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            stripApps.forEach { app ->
+                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    AppIconTile(
+                                        app = app,
+                                        iconCache = iconCache,
+                                        onClick = { onAppClick(app, null) },
+                                        onClickWithBounds = { bounds -> onAppClick(app, bounds) },
+                                        onLongClick = { onAppLongClick(app) },
+                                        iconSize = (drawerIconSize * 0.88f).coerceAtLeast(30.dp),
+                                        showLabel = true,
+                                        onWallpaper = false,
+                                        iconPackVersion = iconPackVersion,
+                                        badgeCount = badgeCounts[app.packageName] ?: 0,
+                                        badgeStyle = settings.badgeStyle,
+                                        dragEnabled = allowDragToHome,
+                                        onHoldChange = { isHoldingTile = it },
+                                        onDragStart = { pos -> onStartDragAppToHome(app, pos) },
+                                        onDragMove = onDragMoveToHome,
+                                        onDragEnd = onDragEndToHome,
+                                        onDragCancel = onDragCancelToHome,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Conteúdo principal da gaveta
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
             ) {
-                if (searchQuery.isNotBlank()) {
-                    if (searchFilteredApps.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "Nenhum app corresponde a \"$searchQuery\"",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                if (trimmedQuery.isNotEmpty()) {
+                    // Busca Inteligente (Calculadora + Apps + Notas/Tarefas + Web/Play Store)
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(effectiveGridColumns),
+                        userScrollEnabled = !isHoldingTile && !isDraggingToHome,
+                        contentPadding = PaddingValues(top = 6.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        if (mathResult != null) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "math_card") {
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 4.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = mathResult.expression,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                            )
+                                            Text(
+                                                text = "= ${mathResult.formattedValue}",
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            )
+                                        }
+                                        FilledTonalButton(
+                                            onClick = { onCopyMathResult(mathResult.copyableValue) },
+                                        ) {
+                                            Text("Copiar")
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(effectiveGridColumns),
-                            userScrollEnabled = !isHoldingTile && !isDraggingToHome,
-                            contentPadding = PaddingValues(top = 6.dp, bottom = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
+
+                        if (searchFilteredApps.isNotEmpty()) {
                             items(
                                 items = searchFilteredApps,
                                 key = { it.componentKey },
@@ -374,7 +516,8 @@ fun AppDrawerSheet(
                                 AppIconTile(
                                     app = app,
                                     iconCache = iconCache,
-                                    onClick = { onAppClick(app) },
+                                    onClick = { onAppClick(app, null) },
+                                    onClickWithBounds = { bounds -> onAppClick(app, bounds) },
                                     onLongClick = { onAppLongClick(app) },
                                     iconSize = drawerIconSize,
                                     showLabel = true,
@@ -382,12 +525,115 @@ fun AppDrawerSheet(
                                     iconPackVersion = iconPackVersion,
                                     badgeCount = badgeCounts[app.packageName] ?: 0,
                                     badgeStyle = settings.badgeStyle,
-                                    dragEnabled = true,
+                                    dragEnabled = allowDragToHome,
                                     onHoldChange = { isHoldingTile = it },
                                     onDragStart = { pos -> onStartDragAppToHome(app, pos) },
                                     onDragMove = onDragMoveToHome,
                                     onDragEnd = onDragEndToHome,
                                     onDragCancel = onDragCancelToHome,
+                                )
+                            }
+                        }
+
+                        if (searchMatchingNotes.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "notes_header") {
+                                Text(
+                                    text = "Notas",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 6.dp, start = 4.dp),
+                                )
+                            }
+                            items(
+                                items = searchMatchingNotes,
+                                span = { GridItemSpan(maxLineSpan) },
+                                key = { "note_${it.id}" },
+                            ) { note ->
+                                SearchResultCard(
+                                    iconRes = R.drawable.ic_edit,
+                                    title = note.title.ifBlank { "Nota sem título" },
+                                    subtitle = note.content.trim().ifBlank { "Toque para abrir no bloco de notas" },
+                                    onClick = { onOpenNoteFromSearch(note.id) },
+                                )
+                            }
+                        }
+
+                        if (searchMatchingTaskLists.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "tasks_header") {
+                                Text(
+                                    text = "Listas de tarefas",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 6.dp, start = 4.dp),
+                                )
+                            }
+                            items(
+                                items = searchMatchingTaskLists,
+                                span = { GridItemSpan(maxLineSpan) },
+                                key = { "tasks_${it.id}" },
+                            ) { list ->
+                                val pending = list.tasks.count { !it.done }
+                                val preview = list.tasks.firstOrNull {
+                                    it.text.contains(trimmedQuery, ignoreCase = true)
+                                }?.text ?: "$pending tarefa(s) pendente(s)"
+                                SearchResultCard(
+                                    iconRes = R.drawable.ic_stack,
+                                    title = list.title.ifBlank { "Tarefas" },
+                                    subtitle = preview,
+                                    onClick = { onOpenTaskListFromSearch(list.id) },
+                                )
+                            }
+                        }
+
+                        if (mathResult == null &&
+                            searchFilteredApps.isEmpty() &&
+                            searchMatchingNotes.isEmpty() &&
+                            searchMatchingTaskLists.isEmpty()
+                        ) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "empty_search") {
+                                Text(
+                                    text = "Nenhum app ou nota corresponde a \"$trimmedQuery\"",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 18.dp),
+                                )
+                            }
+                        }
+
+                        // Atalhos rápidos de busca externa (Web e Play Store)
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "external_search") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                AssistChip(
+                                    onClick = { onWebSearch(trimmedQuery) },
+                                    label = { Text("Buscar na Web", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_search),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                AssistChip(
+                                    onClick = { onPlayStoreSearch(trimmedQuery) },
+                                    label = { Text("Play Store", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_add),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f),
                                 )
                             }
                         }
@@ -428,6 +674,7 @@ fun AppDrawerSheet(
                                     iconCache = iconCache,
                                     iconPackVersion = iconPackVersion,
                                     badgeCounts = badgeCounts,
+                                    allowDragToHome = allowDragToHome,
                                     onAppClick = onAppClick,
                                     onAppLongClick = onAppLongClick,
                                     onFolderClick = onFolderClick,
@@ -441,7 +688,6 @@ fun AppDrawerSheet(
                             }
                         }
 
-                        // Barra lateral alfabética A–Z estilo One UI
                         if (showAlphaBar) {
                             AlphabetFastScrollBar(
                                 availableLetters = letterIndexMap.keys,
@@ -462,7 +708,6 @@ fun AppDrawerSheet(
                         }
                     }
 
-                    // Bolha flutuante da letra ativa ao deslizar na barra A–Z
                     activeLetterBubble?.let { letter ->
                         Surface(
                             shape = CircleShape,
@@ -484,7 +729,6 @@ fun AppDrawerSheet(
                         }
                     }
                 } else {
-                    // Modo Horizontal Paginado estilo Samsung One UI Home
                     val pageSize = (effectiveGridColumns * effectiveDrawerRows).coerceAtLeast(12)
                     val pages = remember(entries, pageSize) { entries.chunked(pageSize) }
                     val pagerState = rememberPagerState(pageCount = { pages.size.coerceAtLeast(1) })
@@ -528,6 +772,7 @@ fun AppDrawerSheet(
                                         iconCache = iconCache,
                                         iconPackVersion = iconPackVersion,
                                         badgeCounts = badgeCounts,
+                                        allowDragToHome = allowDragToHome,
                                         onAppClick = onAppClick,
                                         onAppLongClick = onAppLongClick,
                                         onFolderClick = onFolderClick,
@@ -568,7 +813,6 @@ fun AppDrawerSheet(
                 }
             }
 
-            // Barra de busca no rodapé (padrão One UI 6/7 para uso com uma mão)
             if (settings.searchBarPosition == SearchBarPosition.BOTTOM) {
                 Spacer(modifier = Modifier.height(8.dp))
                 searchBarBlock()
@@ -608,6 +852,55 @@ fun AppDrawerSheet(
 }
 
 @Composable
+private fun SearchResultCard(
+    iconRes: Int,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun DrawerEntryTile(
     entry: DrawerEntry,
     settings: LauncherSettings,
@@ -615,7 +908,8 @@ private fun DrawerEntryTile(
     iconCache: IconMemoryCache,
     iconPackVersion: Int,
     badgeCounts: Map<String, Int>,
-    onAppClick: (AppInfo) -> Unit,
+    allowDragToHome: Boolean,
+    onAppClick: (AppInfo, Rect?) -> Unit,
     onAppLongClick: (AppInfo) -> Unit,
     onFolderClick: (DrawerFolder) -> Unit,
     onFolderLongClick: (DrawerFolder) -> Unit,
@@ -630,7 +924,8 @@ private fun DrawerEntryTile(
             AppIconTile(
                 app = entry.app,
                 iconCache = iconCache,
-                onClick = { onAppClick(entry.app) },
+                onClick = { onAppClick(entry.app, null) },
+                onClickWithBounds = { bounds -> onAppClick(entry.app, bounds) },
                 onLongClick = { onAppLongClick(entry.app) },
                 iconSize = iconSize,
                 showLabel = true,
@@ -638,7 +933,7 @@ private fun DrawerEntryTile(
                 iconPackVersion = iconPackVersion,
                 badgeCount = badgeCounts[entry.app.packageName] ?: 0,
                 badgeStyle = settings.badgeStyle,
-                dragEnabled = true,
+                dragEnabled = allowDragToHome,
                 onHoldChange = onHoldChange,
                 onDragStart = { pos -> onStartDragAppToHome(entry.app, pos) },
                 onDragMove = onDragMoveToHome,
@@ -664,6 +959,7 @@ private fun DrawerEntryTile(
                 iconPackVersion = iconPackVersion,
                 badgeCount = totalBadges,
                 badgeStyle = settings.badgeStyle,
+                folderStyle = settings.folderStyle,
             )
         }
     }

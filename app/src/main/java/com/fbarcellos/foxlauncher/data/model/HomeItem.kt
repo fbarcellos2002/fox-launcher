@@ -84,6 +84,7 @@ data class TaskList(
 @Immutable
 data class HomeLayoutState(
     val pageCount: Int = 1,
+    val defaultHomePageIndex: Int = 0,
     val dockKeys: List<String> = emptyList(),
     val homeItems: List<HomeItem> = emptyList(),
     val drawerFolders: List<DrawerFolder> = emptyList(),
@@ -91,6 +92,8 @@ data class HomeLayoutState(
     val notes: List<QuickNote> = emptyList(),
     val taskLists: List<TaskList> = emptyList(),
     val hiddenKeys: Set<String> = emptySet(),
+    val recentAppKeys: List<String> = emptyList(),
+    val customAppLabels: Map<String, String> = emptyMap(),
     val initialized: Boolean = false,
 )
 

@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
@@ -39,6 +40,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -51,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 import com.fbarcellos.foxlauncher.data.model.BadgeStyle
+import com.fbarcellos.foxlauncher.data.model.FolderStyle
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -329,6 +332,7 @@ fun AppIconTile(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onClickWithBounds: ((Rect?) -> Unit)? = null,
     iconSize: Dp = 54.dp,
     showLabel: Boolean = true,
     onWallpaper: Boolean = false,
@@ -347,6 +351,7 @@ fun AppIconTile(
     val labelStyle = remember(baseLabelStyle, onWallpaper) {
         if (onWallpaper) baseLabelStyle.copy(shadow = TileLabelShadow) else baseLabelStyle
     }
+    var iconBoundsInWindow by remember { mutableStateOf<Rect?>(null) }
 
     Column(
         modifier = modifier
@@ -354,7 +359,13 @@ fun AppIconTile(
             .draggableTileGesture(
                 key = app.componentKey,
                 dragEnabled = dragEnabled,
-                onClick = onClick,
+                onClick = {
+                    if (onClickWithBounds != null) {
+                        onClickWithBounds(iconBoundsInWindow)
+                    } else {
+                        onClick()
+                    }
+                },
                 onLongClick = onLongClick,
                 onHoldChange = onHoldChange,
                 onDragStart = onDragStart,
@@ -373,6 +384,13 @@ fun AppIconTile(
             iconPackVersion = iconPackVersion,
             badgeCount = badgeCount,
             badgeStyle = badgeStyle,
+            modifier = if (onClickWithBounds != null) {
+                Modifier.onGloballyPositioned { coords ->
+                    iconBoundsInWindow = coords.boundsInWindow()
+                }
+            } else {
+                Modifier
+            },
         )
         if (showLabel) {
             Spacer(modifier = Modifier.height(5.dp))
@@ -403,6 +421,7 @@ fun FolderIconTile(
     iconPackVersion: Int = 0,
     badgeCount: Int = 0,
     badgeStyle: BadgeStyle = BadgeStyle.OFF,
+    folderStyle: FolderStyle = FolderStyle.TRANSLUCENT,
     dragEnabled: Boolean = false,
     onHoldChange: (Boolean) -> Unit = {},
     onDragStart: (Offset) -> Unit = {},
@@ -416,10 +435,21 @@ fun FolderIconTile(
     val labelStyle = remember(baseLabelStyle, onWallpaper) {
         if (onWallpaper) baseLabelStyle.copy(shadow = TileLabelShadow) else baseLabelStyle
     }
-    val folderBg = if (onWallpaper) {
-        Color.White.copy(alpha = 0.22f)
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+    val folderBg = when (folderStyle) {
+        FolderStyle.TRANSLUCENT -> if (onWallpaper) {
+            Color.White.copy(alpha = 0.22f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+        }
+        FolderStyle.ACCENT_TINT -> MaterialTheme.colorScheme.primary.copy(alpha = if (onWallpaper) 0.34f else 0.22f)
+        FolderStyle.DARK_GLASS -> Color.Black.copy(alpha = if (onWallpaper) 0.48f else 0.32f)
+        FolderStyle.SOLID_SURFACE -> MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+    }
+    val folderBorderColor = when (folderStyle) {
+        FolderStyle.TRANSLUCENT -> Color.Transparent
+        FolderStyle.ACCENT_TINT -> MaterialTheme.colorScheme.primary.copy(alpha = 0.60f)
+        FolderStyle.DARK_GLASS -> Color.White.copy(alpha = 0.18f)
+        FolderStyle.SOLID_SURFACE -> MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
     }
 
     Column(
@@ -446,6 +476,13 @@ fun FolderIconTile(
                     .fillMaxSize()
                     .clip(SquircleShape)
                     .background(folderBg)
+                    .then(
+                        if (folderBorderColor != Color.Transparent) {
+                            Modifier.border(1.dp, folderBorderColor, SquircleShape)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .padding(7.dp),
                 contentAlignment = Alignment.Center,
             ) {

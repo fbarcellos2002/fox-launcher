@@ -67,6 +67,8 @@ import com.fbarcellos.foxlauncher.data.model.ColorSource
 import com.fbarcellos.foxlauncher.data.model.CompatibilityProfile
 import com.fbarcellos.foxlauncher.data.model.DrawerMode
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
+import com.fbarcellos.foxlauncher.data.model.FolderStyle
+import com.fbarcellos.foxlauncher.data.model.HomeSwipeDownAction
 import com.fbarcellos.foxlauncher.data.model.LauncherSettings
 import com.fbarcellos.foxlauncher.data.model.LeftPageMode
 import com.fbarcellos.foxlauncher.data.model.ReleaseInfo
@@ -106,6 +108,14 @@ fun SettingsSheet(
     onShowHomeLabelsChange: (Boolean) -> Unit,
     onLeftPageModeChange: (LeftPageMode) -> Unit,
     onCompatibilityProfileChange: (CompatibilityProfile) -> Unit,
+    onLockHomeLayoutChange: (Boolean) -> Unit,
+    onHomeSwipeDownActionChange: (HomeSwipeDownAction) -> Unit,
+    onFolderStyleChange: (FolderStyle) -> Unit,
+    onShowRecentAppsInDrawerChange: (Boolean) -> Unit,
+    onLockHiddenAppsChange: (Boolean) -> Unit,
+    onRequestHiddenAppsUnlock: (onUnlocked: () -> Unit) -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
     onAutoCheckUpdatesChange: (Boolean) -> Unit,
     onUnhideApp: (AppInfo) -> Unit,
     onCheckUpdatesNow: () -> Unit,
@@ -115,6 +125,7 @@ fun SettingsSheet(
     onOpenReleasePage: (String) -> Unit,
     onOpenWidgetPicker: () -> Unit,
     onToggleWidgetEditMode: () -> Unit,
+    onOpenPageManager: () -> Unit,
     onAddHomePage: () -> Unit,
     onOpenNotificationAccessSettings: () -> Unit,
     onOpenDefaultLauncherSettings: () -> Unit,
@@ -504,6 +515,14 @@ fun SettingsSheet(
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                ToggleRow(
+                    title = "Apps recentes na gaveta",
+                    subtitle = "Exibe seus últimos apps abertos em uma faixa rápida no topo",
+                    checked = settings.showRecentAppsInDrawer,
+                    onCheckedChange = onShowRecentAppsInDrawerChange,
+                )
             }
 
             // Aparência, Ícones Temáticos e Icon Packs
@@ -595,6 +614,27 @@ fun SettingsSheet(
                     checked = settings.enableBlur,
                     onCheckedChange = onEnableBlurChange,
                 )
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 6.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                )
+
+                SectionSubLabel("Estilo visual das pastas")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        FolderStyle.TRANSLUCENT to "Translúcido",
+                        FolderStyle.ACCENT_TINT to "Cor do tema",
+                        FolderStyle.DARK_GLASS to "Vidro escuro",
+                        FolderStyle.SOLID_SURFACE to "Sólido",
+                    ).forEach { (style, label) ->
+                        FilterChip(
+                            selected = settings.folderStyle == style,
+                            onClick = { onFolderStyleChange(style) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
             }
 
             // Badges de Notificação
@@ -651,6 +691,30 @@ fun SettingsSheet(
                     modifier = Modifier.padding(vertical = 8.dp),
                     color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
                 )
+                SectionSubLabel("Gesto: deslizar para baixo na Home")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        HomeSwipeDownAction.NOTIFICATIONS to "Notificações",
+                        HomeSwipeDownAction.SEARCH_DRAWER to "Buscar apps",
+                        HomeSwipeDownAction.OPEN_NOTES to "Abrir Notas",
+                    ).forEach { (action, label) ->
+                        FilterChip(
+                            selected = settings.homeSwipeDownAction == action,
+                            onClick = { onHomeSwipeDownActionChange(action) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                )
+                ToggleRow(
+                    title = "Travar layout da Tela Inicial",
+                    subtitle = "Impede mover ou remover ícones, pastas e widgets por acidente",
+                    checked = settings.lockHomeLayout,
+                    onCheckedChange = onLockHomeLayoutChange,
+                )
                 ToggleRow(
                     title = "Nomes dos apps na Home",
                     subtitle = "Exibe rótulos abaixo dos ícones da tela inicial",
@@ -667,6 +731,7 @@ fun SettingsSheet(
                             onClose()
                             onOpenWidgetPicker()
                         },
+                        enabled = !settings.lockHomeLayout,
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("+ Widget")
@@ -676,20 +741,36 @@ fun SettingsSheet(
                             onClose()
                             onToggleWidgetEditMode()
                         },
+                        enabled = !settings.lockHomeLayout,
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("Editar/Empilhar")
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                FilledTonalButton(
-                    onClick = {
-                        onAddHomePage()
-                        onClose()
-                    },
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("+ Adicionar nova página na Home")
+                    FilledTonalButton(
+                        onClick = {
+                            onClose()
+                            onOpenPageManager()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Gerenciar páginas")
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            onAddHomePage()
+                            onClose()
+                        },
+                        enabled = !settings.lockHomeLayout,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("+ Nova página")
+                    }
                 }
             }
 
@@ -742,16 +823,56 @@ fun SettingsSheet(
                 )
                 SettingsNavRow(
                     iconRes = R.drawable.ic_hide,
-                    title = "Apps ocultos",
+                    title = if (settings.lockHiddenApps) "Apps ocultos (Protegido)" else "Apps ocultos",
                     subtitle = if (hiddenApps.isEmpty()) {
                         "Nenhum app oculto no momento"
                     } else {
                         "${hiddenApps.size} app(s) oculto(s) — toque para gerenciar"
                     },
-                    onClick = { showHiddenDialog = true },
+                    onClick = {
+                        if (settings.lockHiddenApps) {
+                            onRequestHiddenAppsUnlock { showHiddenDialog = true }
+                        } else {
+                            showHiddenDialog = true
+                        }
+                    },
+                )
+                ToggleRow(
+                    title = "Proteger apps ocultos com biometria/PIN",
+                    subtitle = "Solicita desbloqueio do aparelho ao abrir a lista de ocultos",
+                    checked = settings.lockHiddenApps,
+                    onCheckedChange = { wantLock ->
+                        if (wantLock) {
+                            onRequestHiddenAppsUnlock { onLockHiddenAppsChange(true) }
+                        } else {
+                            onRequestHiddenAppsUnlock { onLockHiddenAppsChange(false) }
+                        }
+                    },
                 )
                 HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 4.dp),
+                    modifier = Modifier.padding(vertical = 6.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                )
+                SectionSubLabel("Backup e restauração completa (.json)")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = onExportBackup,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Exportar backup", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = onImportBackup,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Restaurar backup", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 6.dp),
                     color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
                 )
                 SettingsNavRow(

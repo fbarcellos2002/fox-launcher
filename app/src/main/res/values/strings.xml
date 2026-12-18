@@ -4,4 +4,8 @@
     <string name="notification_listener_label">Badges do Fox Launcher</string>
     <string name="fox_clock_widget_label">Relógio Fox</string>
     <string name="fox_clock_widget_description">Relógio e data limpos estilo One UI.</string>
+    <string name="fox_hero_clock_widget_label">Relógio &amp; Saudação Fox</string>
+    <string name="fox_hero_clock_widget_description">Saudação por período do dia, relógio amplo e data sincronizados com o tema.</string>
+    <string name="fox_notes_widget_label">Notas &amp; Tarefas Fox</string>
+    <string name="fox_notes_widget_description">Veja e marque suas tarefas ou nota fixada direto na Tela Inicial.</string>
 </resources>

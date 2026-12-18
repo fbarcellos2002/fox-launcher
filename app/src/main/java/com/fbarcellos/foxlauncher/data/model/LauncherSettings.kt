@@ -49,6 +49,19 @@ enum class CompatibilityProfile {
     FULL_VISUAL,
 }
 
+enum class HomeSwipeDownAction {
+    NOTIFICATIONS,
+    SEARCH_DRAWER,
+    OPEN_NOTES,
+}
+
+enum class FolderStyle {
+    TRANSLUCENT,
+    ACCENT_TINT,
+    DARK_GLASS,
+    SOLID_SURFACE,
+}
+
 @Immutable
 data class LauncherSettings(
     val drawerMode: DrawerMode = DrawerMode.VERTICAL,
@@ -67,5 +80,10 @@ data class LauncherSettings(
     val showAppLabelsOnHome: Boolean = true,
     val leftPageMode: LeftPageMode = LeftPageMode.NOTES,
     val compatibilityProfile: CompatibilityProfile = CompatibilityProfile.AUTO,
+    val lockHomeLayout: Boolean = false,
+    val homeSwipeDownAction: HomeSwipeDownAction = HomeSwipeDownAction.NOTIFICATIONS,
+    val folderStyle: FolderStyle = FolderStyle.TRANSLUCENT,
+    val showRecentAppsInDrawer: Boolean = true,
+    val lockHiddenApps: Boolean = false,
     val autoCheckUpdates: Boolean = true,
 )

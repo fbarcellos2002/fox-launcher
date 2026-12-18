@@ -66,6 +66,7 @@ fun AppActionSheet(
     isInHome: Boolean,
     isInDock: Boolean,
     isHidden: Boolean,
+    isHomeLayoutLocked: Boolean,
     isCustomDrawerOrder: Boolean,
     homeFolders: List<PlacedFolder>,
     drawerFolders: List<DrawerFolder>,
@@ -73,6 +74,7 @@ fun AppActionSheet(
     onLaunchShortcut: (AppShortcutItem) -> Unit,
     onToggleHome: () -> Unit,
     onToggleDock: () -> Unit,
+    onRenameApp: (String?) -> Unit,
     onAddToHomeFolder: (String) -> Unit,
     onCreateHomeFolderWithApp: (String) -> Unit,
     onAddToDrawerFolder: (String) -> Unit,
@@ -85,6 +87,8 @@ fun AppActionSheet(
     var shortcuts by remember(app.packageName) { mutableStateOf<List<AppShortcutItem>>(emptyList()) }
     var showHomeFolderDialog by remember { mutableStateOf(false) }
     var showDrawerFolderDialog by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var renameDraft by remember(app.componentKey, app.label) { mutableStateOf(app.label) }
     var newFolderName by remember { mutableStateOf("") }
 
     LaunchedEffect(app.packageName) {
@@ -199,30 +203,41 @@ fun AppActionSheet(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
             Spacer(modifier = Modifier.height(6.dp))
 
-            SheetActionItem(
-                iconRes = R.drawable.ic_home,
-                label = if (isInHome) "Remover da Tela Inicial" else "Adicionar à Tela Inicial",
-                onClick = {
-                    onToggleHome()
-                    onDismiss()
-                },
-            )
+            if (!isHomeLayoutLocked) {
+                SheetActionItem(
+                    iconRes = R.drawable.ic_home,
+                    label = if (isInHome) "Remover da Tela Inicial" else "Adicionar à Tela Inicial",
+                    onClick = {
+                        onToggleHome()
+                        onDismiss()
+                    },
+                )
+
+                SheetActionItem(
+                    iconRes = R.drawable.ic_add,
+                    label = if (isInDock) "Remover do Dock" else "Fixar no Dock inferior",
+                    onClick = {
+                        onToggleDock()
+                        onDismiss()
+                    },
+                )
+
+                SheetActionItem(
+                    iconRes = R.drawable.ic_folder,
+                    label = "Colocar em pasta na Tela Inicial",
+                    onClick = {
+                        newFolderName = ""
+                        showHomeFolderDialog = true
+                    },
+                )
+            }
 
             SheetActionItem(
-                iconRes = R.drawable.ic_add,
-                label = if (isInDock) "Remover do Dock" else "Fixar no Dock inferior",
+                iconRes = R.drawable.ic_edit,
+                label = "Renomear app",
                 onClick = {
-                    onToggleDock()
-                    onDismiss()
-                },
-            )
-
-            SheetActionItem(
-                iconRes = R.drawable.ic_folder,
-                label = "Colocar em pasta na Tela Inicial",
-                onClick = {
-                    newFolderName = ""
-                    showHomeFolderDialog = true
+                    renameDraft = app.label
+                    showRenameDialog = true
                 },
             )
 
@@ -298,6 +313,51 @@ fun AppActionSheet(
                 },
             )
         }
+    }
+
+    if (showRenameDialog) {
+        val isCustomized = app.label != app.originalLabel
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text("Renomear app") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = renameDraft,
+                        onValueChange = { renameDraft = it.take(32) },
+                        singleLine = true,
+                        placeholder = { Text(app.originalLabel) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (isCustomized) {
+                        TextButton(
+                            onClick = {
+                                onRenameApp(null)
+                                showRenameDialog = false
+                                onDismiss()
+                            },
+                        ) {
+                            Text("Restaurar nome original (${app.originalLabel})")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val cleaned = renameDraft.trim()
+                        onRenameApp(if (cleaned.isEmpty() || cleaned == app.originalLabel) null else cleaned)
+                        showRenameDialog = false
+                        onDismiss()
+                    },
+                ) {
+                    Text("Salvar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) { Text("Cancelar") }
+            },
+        )
     }
 
     if (showHomeFolderDialog) {

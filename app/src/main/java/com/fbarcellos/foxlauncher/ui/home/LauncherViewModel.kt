@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fbarcellos.foxlauncher.data.AppRepository
 import com.fbarcellos.foxlauncher.data.AppShortcutsHelper
+import com.fbarcellos.foxlauncher.data.BackupImportSummary
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
 import com.fbarcellos.foxlauncher.data.IconPackInfo
 import com.fbarcellos.foxlauncher.data.IconPackManager
@@ -18,19 +19,25 @@ import com.fbarcellos.foxlauncher.data.model.ColorSource
 import com.fbarcellos.foxlauncher.data.model.CompatibilityProfile
 import com.fbarcellos.foxlauncher.data.model.DrawerMode
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
+import com.fbarcellos.foxlauncher.data.model.FolderStyle
 import com.fbarcellos.foxlauncher.data.model.HomeLayoutState
+import com.fbarcellos.foxlauncher.data.model.HomeSwipeDownAction
 import com.fbarcellos.foxlauncher.data.model.LauncherSettings
 import com.fbarcellos.foxlauncher.data.model.LeftPageMode
 import com.fbarcellos.foxlauncher.data.model.PlacedApp
 import com.fbarcellos.foxlauncher.data.model.PlacedFolder
 import com.fbarcellos.foxlauncher.data.model.PlacedWidgetStack
+import com.fbarcellos.foxlauncher.data.model.QuickNote
 import com.fbarcellos.foxlauncher.data.model.ReleaseInfo
 import com.fbarcellos.foxlauncher.data.model.SearchBarPosition
+import com.fbarcellos.foxlauncher.data.model.TaskList
 import com.fbarcellos.foxlauncher.data.model.ThemeMode
 import com.fbarcellos.foxlauncher.data.model.UpdateCheckResult
 import com.fbarcellos.foxlauncher.data.model.UpdateDownloadState
 import com.fbarcellos.foxlauncher.service.FoxNotificationListenerService
 import com.fbarcellos.foxlauncher.ui.drawer.DrawerEntry
+import com.fbarcellos.foxlauncher.widget.FoxWidgetMirror
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,6 +51,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.Collator
 import java.text.Normalizer
@@ -67,6 +75,7 @@ data class LauncherUiState(
     val drawerLetterIndexMap: Map<Char, Int> = emptyMap(),
     val hiddenApps: List<AppInfo> = emptyList(),
     val dockApps: List<AppInfo> = emptyList(),
+    val recentApps: List<AppInfo> = emptyList(),
     val homeFolders: List<PlacedFolder> = emptyList(),
     val hasWidgets: Boolean = false,
     val settings: LauncherSettings = LauncherSettings(),
@@ -102,6 +111,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val hiddenKeys: Set<String>,
         val drawerFolders: List<com.fbarcellos.foxlauncher.data.model.DrawerFolder>,
         val drawerCustomOrder: List<String>,
+        val customAppLabels: Map<String, String>,
     )
 
     private data class DrawerProjection(
@@ -119,9 +129,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         installedAppsFlow,
         preferences.settingsFlow.map { it.drawerSortMode }.distinctUntilChanged(),
         preferences.layoutFlow.map {
-            DrawerInputs(it.hiddenKeys, it.drawerFolders, it.drawerCustomOrder)
+            DrawerInputs(it.hiddenKeys, it.drawerFolders, it.drawerCustomOrder, it.customAppLabels)
         }.distinctUntilChanged(),
-    ) { apps, sortMode, inputs ->
+    ) { rawApps, sortMode, inputs ->
+        val apps = if (inputs.customAppLabels.isEmpty()) {
+            rawApps
+        } else {
+            rawApps.map { app ->
+                val custom = inputs.customAppLabels[app.componentKey]
+                if (!custom.isNullOrBlank()) app.copy(label = custom, originalLabel = app.originalLabel) else app
+            }.sortedWith { a, b -> ptBrCollator.compare(a.label, b.label) }
+        }
         val appsByKey = apps.associateBy { it.componentKey }
         val visibleApps = apps.filterNot { inputs.hiddenKeys.contains(it.componentKey) }
         val hiddenList = apps.filter { inputs.hiddenKeys.contains(it.componentKey) }
@@ -172,6 +190,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val projection = core.projection
         val layout = core.layout
         val dockApps = layout.dockKeys.mapNotNull { projection.appsByKey[it] }
+        val recentApps = layout.recentAppKeys
+            .filterNot { layout.hiddenKeys.contains(it) }
+            .mapNotNull { projection.appsByKey[it] }
         val homeFolders = layout.homeItems.filterIsInstance<PlacedFolder>()
         val hasWidgets = layout.homeItems.any { it is PlacedWidgetStack }
 
@@ -183,6 +204,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             drawerLetterIndexMap = projection.drawerLetterIndexMap,
             hiddenApps = projection.hiddenApps,
             dockApps = dockApps,
+            recentApps = recentApps,
             homeFolders = homeFolders,
             hasWidgets = hasWidgets,
             settings = core.settings,
@@ -203,7 +225,26 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         refreshInstalledApps()
         observePackageUpdates()
         observeIconPackSelection()
+        observeNativeWidgetSync()
         scheduleAutoUpdateCheck()
+    }
+
+    private fun observeNativeWidgetSync() {
+        viewModelScope.launch {
+            combine(
+                preferences.settingsFlow.map { it.colorSource }.distinctUntilChanged(),
+                preferences.layoutFlow.map { Triple(it.notes, it.taskLists, it.initialized) }.distinctUntilChanged(),
+            ) { _, _ -> Unit }
+                .conflate()
+                .collectLatest {
+                    delay(120L)
+                    val settings = preferences.settingsFlow.first()
+                    val layout = preferences.layoutFlow.first()
+                    withContext(Dispatchers.IO) {
+                        FoxWidgetMirror.syncAndNotifyWidgets(getApplication(), settings, layout)
+                    }
+                }
+        }
     }
 
     private fun buildDrawerEntries(
@@ -430,7 +471,28 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setCompatibilityProfile(profile: CompatibilityProfile) = launch {
         preferences.setCompatibilityProfile(profile)
     }
+    fun setLockHomeLayout(locked: Boolean) = launch { preferences.setLockHomeLayout(locked) }
+    fun setHomeSwipeDownAction(action: HomeSwipeDownAction) = launch {
+        preferences.setHomeSwipeDownAction(action)
+    }
+    fun setFolderStyle(style: FolderStyle) = launch { preferences.setFolderStyle(style) }
+    fun setShowRecentAppsInDrawer(show: Boolean) = launch { preferences.setShowRecentAppsInDrawer(show) }
+    fun setLockHiddenApps(locked: Boolean) = launch { preferences.setLockHiddenApps(locked) }
     fun setAutoCheckUpdates(enabled: Boolean) = launch { preferences.setAutoCheckUpdates(enabled) }
+
+    fun recordRecentApp(app: AppInfo) = launch { preferences.recordRecentApp(app.componentKey) }
+
+    fun setCustomAppLabel(componentKey: String, customLabel: String?) = launch {
+        preferences.setCustomAppLabel(componentKey, customLabel)
+    }
+
+    suspend fun exportBackupJson(): String = withContext(Dispatchers.IO) {
+        preferences.exportBackupJson()
+    }
+
+    suspend fun importBackupJson(rawJson: String): Result<BackupImportSummary> = withContext(Dispatchers.IO) {
+        preferences.importBackupJson(rawJson)
+    }
 
     // --- Bloco de Notas & Tarefas ---
 
@@ -445,6 +507,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleNotePin(id: String) = launch { preferences.toggleNotePin(id) }
     fun deleteNote(id: String) = launch { preferences.deleteNote(id) }
+    fun restoreNote(note: QuickNote) = launch { preferences.restoreNote(note) }
 
     // --- Listas de Tarefas independentes ---
 
@@ -459,6 +522,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleTaskListPin(listId: String) = launch { preferences.toggleTaskListPin(listId) }
     fun deleteTaskList(listId: String) = launch { preferences.deleteTaskList(listId) }
+    fun restoreTaskList(taskList: TaskList) = launch { preferences.restoreTaskList(taskList) }
 
     fun addTaskToList(listId: String?, text: String, onListResolved: (String) -> Unit = {}) = launch {
         val resolvedId = preferences.addTaskToList(listId, text)
@@ -481,6 +545,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun addHomePage() = launch { preferences.addHomePage() }
     fun removeEmptyPage(pageIndex: Int) = launch { preferences.removeEmptyPage(pageIndex) }
+    fun setDefaultHomePage(pageIndex: Int) = launch { preferences.setDefaultHomePage(pageIndex) }
+    fun swapHomePages(pageA: Int, pageB: Int) = launch { preferences.swapHomePages(pageA, pageB) }
 
     fun toggleAppOnHome(app: AppInfo, preferredPage: Int) = launch {
         val exists = uiState.value.layout.homeItems.any {

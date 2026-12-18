@@ -8,12 +8,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
@@ -48,12 +49,14 @@ import java.io.File
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.fbarcellos.foxlauncher.data.LauncherBackupManager
 import com.fbarcellos.foxlauncher.data.LauncherPreferences
 import com.fbarcellos.foxlauncher.data.NoteDocumentExporter
 import com.fbarcellos.foxlauncher.data.NoteExportFormat
 import com.fbarcellos.foxlauncher.data.UpdateDownloader
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
+import com.fbarcellos.foxlauncher.data.model.HomeSwipeDownAction
 import com.fbarcellos.foxlauncher.data.model.LeftPageMode
 import com.fbarcellos.foxlauncher.data.model.PlacedApp
 import com.fbarcellos.foxlauncher.data.model.QuickNote
@@ -75,6 +78,7 @@ import com.fbarcellos.foxlauncher.ui.home.DragPreviewOverlay
 import com.fbarcellos.foxlauncher.ui.home.HomeQuickMenuSheet
 import com.fbarcellos.foxlauncher.ui.home.HomeScreen
 import com.fbarcellos.foxlauncher.ui.home.LauncherViewModel
+import com.fbarcellos.foxlauncher.ui.home.PageManagerOverlay
 import com.fbarcellos.foxlauncher.ui.settings.SettingsSheet
 import com.fbarcellos.foxlauncher.ui.theme.FoxLauncherTheme
 import com.fbarcellos.foxlauncher.ui.wallpaper.WallpaperStudioSheet
@@ -98,7 +102,7 @@ private data class SelectedAppAction(
     val origin: ActionSheetOrigin,
 )
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val viewModel: LauncherViewModel by viewModels()
 
@@ -121,6 +125,7 @@ class MainActivity : ComponentActivity() {
     private var homeReturnSignal by mutableIntStateOf(0)
     private var backgroundCleanupSignal by mutableIntStateOf(0)
     private var permissionRefreshTick by mutableIntStateOf(0)
+    private var pendingExternalSidePanelTab by mutableStateOf<String?>(null)
     private var awaitingExternalPicker = false
     private var pendingWallpaperPickTarget: WallpaperTarget = WallpaperTarget.HOME
     private var lockWallpaperDraft by mutableStateOf<File?>(null)
@@ -218,8 +223,68 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val exportBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        awaitingExternalPicker = false
+        val uri = result.data?.data
+        if (result.resultCode == RESULT_OK && uri != null) {
+            lifecycleScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val json = viewModel.exportBackupJson()
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(json.toByteArray(Charsets.UTF_8))
+                        } != null
+                    }.getOrDefault(false)
+                }
+                Toast.makeText(
+                    this@MainActivity,
+                    if (ok) "Backup salvo com sucesso!" else "Não foi possível salvar o backup.",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
+    private val importBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        awaitingExternalPicker = false
+        val uri = result.data?.data
+        if (result.resultCode == RESULT_OK && uri != null) {
+            lifecycleScope.launch {
+                val raw = withContext(Dispatchers.IO) {
+                    runCatching {
+                        contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    }.getOrNull()
+                }
+                if (raw.isNullOrBlank()) {
+                    Toast.makeText(this@MainActivity, "Não foi possível ler o arquivo selecionado.", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                viewModel.importBackupJson(raw)
+                    .onSuccess { summary ->
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Backup restaurado (${summary.homeItemsRestored} itens, ${summary.notesRestored} notas, ${summary.taskListsRestored} listas)!",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                    .onFailure { err ->
+                        Toast.makeText(
+                            this@MainActivity,
+                            err.localizedMessage ?: "Arquivo de backup inválido.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleIncomingActionIntent(intent)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         deviceEnvironment = SystemCompatibility.inspectDevice(this)
         useSoftRefreshRateOnly = deviceEnvironment.romFamily != RomFamily.STANDARD_AOSP
@@ -239,10 +304,12 @@ class MainActivity : ComponentActivity() {
 
             val hasLeftPage = uiState.settings.leftPageMode != LeftPageMode.OFF
             val mainPagerIndex = if (hasLeftPage) 1 else 0
+            val defaultHomePagerIndex = mainPagerIndex +
+                uiState.layout.defaultHomePageIndex.coerceIn(0, (uiState.layout.pageCount - 1).coerceAtLeast(0))
             val totalPagerPages = uiState.layout.pageCount.coerceAtLeast(1) + if (hasLeftPage) 1 else 0
 
             val homePagerState = rememberPagerState(
-                initialPage = mainPagerIndex,
+                initialPage = defaultHomePagerIndex,
                 pageCount = { totalPagerPages },
             )
 
@@ -251,7 +318,18 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(hasLeftPage) {
                 if (prevHasLeftPage != hasLeftPage) {
                     prevHasLeftPage = hasLeftPage
-                    homePagerState.scrollToPage(mainPagerIndex)
+                    homePagerState.scrollToPage(defaultHomePagerIndex)
+                }
+            }
+
+            // Na inicialização após o DataStore carregar, alinha na página principal escolhida pelo usuário
+            var initialDefaultApplied by remember { mutableStateOf(false) }
+            LaunchedEffect(uiState.layout.initialized, defaultHomePagerIndex) {
+                if (!initialDefaultApplied && uiState.layout.initialized) {
+                    initialDefaultApplied = true
+                    if (homePagerState.currentPage != defaultHomePagerIndex && pendingExternalSidePanelTab == null) {
+                        homePagerState.scrollToPage(defaultHomePagerIndex)
+                    }
                 }
             }
 
@@ -269,12 +347,15 @@ class MainActivity : ComponentActivity() {
             var openFolderTarget by remember { mutableStateOf<OpenFolderTarget?>(null) }
             var selectedAppAction by remember { mutableStateOf<SelectedAppAction?>(null) }
             var showHomeQuickMenu by remember { mutableStateOf(false) }
+            var showPageManager by remember { mutableStateOf(false) }
             var showWidgetPicker by remember { mutableStateOf(false) }
             var widgetPickerStackId by remember { mutableStateOf<String?>(null) }
             var editingWidgetStackId by remember { mutableStateOf<String?>(null) }
             var widgetEditInteractionTick by remember { mutableIntStateOf(0) }
             var showUpdateDialog by remember { mutableStateOf(false) }
             var pendingScrollToPage by remember { mutableStateOf<Int?>(null) }
+            var drawerSearchFocusTick by remember { mutableIntStateOf(0) }
+            var notesNavRequest by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
             fun openDrawerAnimated(initialVelocity: Float = 0f) {
                 editingWidgetStackId = null
@@ -346,11 +427,28 @@ class MainActivity : ComponentActivity() {
             }
 
             val availableUpdate = (uiState.updateState as? UpdateCheckResult.Available)?.release
-            val isModalOverlayOpen = isSettingsOpen || isWallpaperStudioOpen || openFolderTarget != null
+            val isModalOverlayOpen = isSettingsOpen ||
+                isWallpaperStudioOpen ||
+                openFolderTarget != null ||
+                showPageManager
             val shouldPlaceDrawer by remember {
                 derivedStateOf {
                     val active = drawerProgress.value > 0.001f || dragController.isDraggingFromDrawer
-                    active && !isSettingsOpen && !isWallpaperStudioOpen
+                    active && !isSettingsOpen && !isWallpaperStudioOpen && !showPageManager
+                }
+            }
+
+            // Abre a aba de Notas ou Tarefas automaticamente quando clicado no widget nativo do Fox Launcher
+            LaunchedEffect(pendingExternalSidePanelTab, uiState.settings.leftPageMode) {
+                val tab = pendingExternalSidePanelTab ?: return@LaunchedEffect
+                pendingExternalSidePanelTab = null
+                if (uiState.settings.leftPageMode == LeftPageMode.NOTES) {
+                    closeDrawerImmediately()
+                    isSettingsOpen = false
+                    isWallpaperStudioOpen = false
+                    showPageManager = false
+                    notesNavRequest = (tab == "tasks") to ""
+                    homePagerState.animateScrollToPage(0)
                 }
             }
 
@@ -397,10 +495,11 @@ class MainActivity : ComponentActivity() {
                     openFolderTarget = null
                     selectedAppAction = null
                     showHomeQuickMenu = false
+                    showPageManager = false
                     showWidgetPicker = false
                     editingWidgetStackId = null
-                    if (homePagerState.currentPage != mainPagerIndex) {
-                        homePagerState.scrollToPage(mainPagerIndex)
+                    if (homePagerState.currentPage != defaultHomePagerIndex) {
+                        homePagerState.scrollToPage(defaultHomePagerIndex)
                     }
                 }
             }
@@ -414,13 +513,14 @@ class MainActivity : ComponentActivity() {
                     openFolderTarget = null
                     selectedAppAction = null
                     showHomeQuickMenu = false
+                    showPageManager = false
                     showWidgetPicker = false
                     editingWidgetStackId = null
                     if (drawerProgress.value > 0.001f) {
                         drawerProgress.animateTo(0f, drawerSpringSpec)
                     }
-                    if (homePagerState.currentPage != mainPagerIndex) {
-                        homePagerState.animateScrollToPage(mainPagerIndex)
+                    if (homePagerState.currentPage != defaultHomePagerIndex) {
+                        homePagerState.animateScrollToPage(defaultHomePagerIndex)
                     }
                 }
             }
@@ -450,7 +550,8 @@ class MainActivity : ComponentActivity() {
                 }
                 snapshotFlow {
                     val dp = if (dragController.isDraggingFromDrawer) 0f else drawerProgress.value
-                    isWindowFocused && (dp > 0.18f || isSettingsOpen || isWallpaperStudioOpen || openFolderTarget != null)
+                    isWindowFocused &&
+                        (dp > 0.18f || isSettingsOpen || isWallpaperStudioOpen || openFolderTarget != null || showPageManager)
                 }
                     .distinctUntilChanged()
                     .collect { shouldBlur ->
@@ -566,13 +667,14 @@ class MainActivity : ComponentActivity() {
                     selectedAppAction != null -> selectedAppAction = null
                     showWidgetPicker -> showWidgetPicker = false
                     showHomeQuickMenu -> showHomeQuickMenu = false
+                    showPageManager -> showPageManager = false
                     openFolderTarget != null -> openFolderTarget = null
                     isWallpaperStudioOpen -> isWallpaperStudioOpen = false
                     isSettingsOpen -> isSettingsOpen = false
                     drawerProgress.value > 0.01f -> closeDrawerAnimated()
                     editingWidgetStackId != null -> editingWidgetStackId = null
-                    homePagerState.currentPage != mainPagerIndex -> {
-                        coroutineScope.launch { homePagerState.animateScrollToPage(mainPagerIndex) }
+                    homePagerState.currentPage != defaultHomePagerIndex -> {
+                        coroutineScope.launch { homePagerState.animateScrollToPage(defaultHomePagerIndex) }
                     }
                 }
             }
@@ -620,9 +722,27 @@ class MainActivity : ComponentActivity() {
                         onOpenDrawer = { openDrawerAnimated() },
                         onDrawerDragDelta = ::applyDrawerDragDelta,
                         onDrawerDragEnd = ::finishDrawerDragFromHome,
-                        onExpandNotifications = { SystemActions.expandNotificationShade(this@MainActivity) },
+                        onSwipeDownAction = {
+                            when (uiState.settings.homeSwipeDownAction) {
+                                HomeSwipeDownAction.NOTIFICATIONS ->
+                                    SystemActions.expandNotificationShade(this@MainActivity)
+                                HomeSwipeDownAction.SEARCH_DRAWER -> {
+                                    openDrawerAnimated()
+                                    drawerSearchFocusTick++
+                                }
+                                HomeSwipeDownAction.OPEN_NOTES -> {
+                                    if (uiState.settings.leftPageMode == LeftPageMode.NOTES) {
+                                        coroutineScope.launch { homePagerState.animateScrollToPage(0) }
+                                    } else {
+                                        openDrawerAnimated()
+                                        drawerSearchFocusTick++
+                                    }
+                                }
+                            }
+                        },
+                        onOpenPageManager = { showPageManager = true },
                         onOpenHomeMenu = { showHomeQuickMenu = true },
-                        onAppClick = { SystemActions.launchApp(this@MainActivity, it) },
+                        onAppClick = { app, bounds -> launchAppAnimated(app, bounds) },
                         onHomeAppLongClick = { app ->
                             selectedAppAction = SelectedAppAction(app, ActionSheetOrigin.HOME)
                         },
@@ -650,16 +770,21 @@ class MainActivity : ComponentActivity() {
                         onUpdateNote = viewModel::updateNote,
                         onToggleNotePin = viewModel::toggleNotePin,
                         onDeleteNote = viewModel::deleteNote,
+                        onRestoreNote = viewModel::restoreNote,
                         onCreateTaskList = viewModel::createTaskList,
                         onRenameTaskList = viewModel::renameTaskList,
                         onToggleTaskListPin = viewModel::toggleTaskListPin,
                         onDeleteTaskList = viewModel::deleteTaskList,
+                        onRestoreTaskList = viewModel::restoreTaskList,
                         onAddTaskToList = viewModel::addTaskToList,
                         onToggleTaskInList = viewModel::toggleTaskInList,
                         onDeleteTaskInList = viewModel::deleteTaskInList,
                         onClearCompletedTasksInList = viewModel::clearCompletedTasksInList,
                         onExportNote = ::startNoteExport,
                         onPrintNote = ::startNotePrint,
+                        onShareNote = ::shareNoteText,
+                        notesNavRequest = notesNavRequest,
+                        onNotesNavConsumed = { notesNavRequest = null },
                         modifier = homeLayerModifier,
                     )
 
@@ -669,6 +794,9 @@ class MainActivity : ComponentActivity() {
                         AppDrawerSheet(
                             entries = uiState.drawerEntries,
                             allVisibleApps = uiState.visibleDrawerApps,
+                            recentApps = uiState.recentApps,
+                            notes = uiState.layout.notes,
+                            taskLists = uiState.layout.taskLists,
                             letterIndexMap = uiState.drawerLetterIndexMap,
                             settings = uiState.settings,
                             iconCache = viewModel.iconCache,
@@ -676,12 +804,13 @@ class MainActivity : ComponentActivity() {
                             badgeCounts = uiState.badgeCounts,
                             hasUpdateAvailable = availableUpdate != null,
                             isDraggingToHome = dragController.isDraggingFromDrawer,
+                            focusSearchTick = drawerSearchFocusTick,
                             drawerProgress = { drawerProgress.value },
                             onDrawerDragDelta = ::applyDrawerDragDelta,
                             onDrawerDragEnd = ::finishDrawerDragFromDrawer,
-                            onAppClick = { app ->
+                            onAppClick = { app, bounds ->
                                 closeDrawerImmediately()
-                                SystemActions.launchApp(this@MainActivity, app)
+                                launchAppAnimated(app, bounds)
                             },
                             onAppLongClick = { app ->
                                 selectedAppAction = SelectedAppAction(app, ActionSheetOrigin.DRAWER)
@@ -700,6 +829,43 @@ class MainActivity : ComponentActivity() {
                             onDragCancelToHome = dragController::cancel,
                             onSortModeSelect = viewModel::setDrawerSortMode,
                             onCreateDrawerFolder = { name -> viewModel.createDrawerFolder(name) },
+                            onCopyMathResult = { value ->
+                                SystemActions.copyToClipboard(this@MainActivity, "Resultado", value)
+                            },
+                            onOpenNoteFromSearch = { noteId ->
+                                closeDrawerImmediately()
+                                if (uiState.settings.leftPageMode == LeftPageMode.NOTES) {
+                                    notesNavRequest = false to noteId
+                                    coroutineScope.launch { homePagerState.animateScrollToPage(0) }
+                                } else {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Ative \"Bloco de notas\" em Tela Inicial nas Configurações.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                            onOpenTaskListFromSearch = { listId ->
+                                closeDrawerImmediately()
+                                if (uiState.settings.leftPageMode == LeftPageMode.NOTES) {
+                                    notesNavRequest = true to listId
+                                    coroutineScope.launch { homePagerState.animateScrollToPage(0) }
+                                } else {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Ative \"Bloco de notas\" em Tela Inicial nas Configurações.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                            onWebSearch = { q ->
+                                closeDrawerImmediately()
+                                SystemActions.openWebSearch(this@MainActivity, q)
+                            },
+                            onPlayStoreSearch = { q ->
+                                closeDrawerImmediately()
+                                SystemActions.openPlayStoreSearch(this@MainActivity, q)
+                            },
                             onSettingsClick = { isSettingsOpen = true },
                             modifier = Modifier
                                 .fillMaxSize()
@@ -744,8 +910,9 @@ class MainActivity : ComponentActivity() {
                                         iconPackVersion = uiState.iconPackVersion,
                                         badgeCounts = uiState.badgeCounts,
                                         badgeStyle = uiState.settings.badgeStyle,
+                                        folderStyle = uiState.settings.folderStyle,
                                         onDismiss = { openFolderTarget = null },
-                                        onAppClick = { SystemActions.launchApp(this@MainActivity, it) },
+                                        onAppClick = { app, bounds -> launchAppAnimated(app, bounds) },
                                         onRemoveAppFromFolder = { viewModel.removeAppFromHomeFolder(folder.id, it) },
                                         onAddAppToFolder = { viewModel.addAppToHomeFolder(folder.id, it) },
                                         onRenameFolder = { viewModel.renameHomeFolder(folder.id, it) },
@@ -774,10 +941,11 @@ class MainActivity : ComponentActivity() {
                                         iconPackVersion = uiState.iconPackVersion,
                                         badgeCounts = uiState.badgeCounts,
                                         badgeStyle = uiState.settings.badgeStyle,
+                                        folderStyle = uiState.settings.folderStyle,
                                         onDismiss = { openFolderTarget = null },
-                                        onAppClick = {
+                                        onAppClick = { app, bounds ->
                                             closeDrawerImmediately()
-                                            SystemActions.launchApp(this@MainActivity, it)
+                                            launchAppAnimated(app, bounds)
                                         },
                                         onRemoveAppFromFolder = { viewModel.removeAppFromDrawerFolder(folder.id, it) },
                                         onAddAppToFolder = { viewModel.addAppToDrawerFolder(folder.id, it) },
@@ -832,6 +1000,31 @@ class MainActivity : ComponentActivity() {
                             onShowHomeLabelsChange = viewModel::setShowAppLabelsOnHome,
                             onLeftPageModeChange = viewModel::setLeftPageMode,
                             onCompatibilityProfileChange = viewModel::setCompatibilityProfile,
+                            onLockHomeLayoutChange = viewModel::setLockHomeLayout,
+                            onHomeSwipeDownActionChange = viewModel::setHomeSwipeDownAction,
+                            onFolderStyleChange = viewModel::setFolderStyle,
+                            onShowRecentAppsInDrawerChange = viewModel::setShowRecentAppsInDrawer,
+                            onLockHiddenAppsChange = viewModel::setLockHiddenApps,
+                            onRequestHiddenAppsUnlock = { onUnlocked ->
+                                awaitingExternalPicker = true
+                                SystemActions.authenticateDevice(
+                                    activity = this@MainActivity,
+                                    title = "Apps ocultos",
+                                    subtitle = "Confirme sua identidade para continuar",
+                                    onSuccess = {
+                                        awaitingExternalPicker = false
+                                        onUnlocked()
+                                    },
+                                    onFailure = { msg ->
+                                        awaitingExternalPicker = false
+                                        if (!msg.isNullOrBlank()) {
+                                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                )
+                            },
+                            onExportBackup = ::startBackupExport,
+                            onImportBackup = ::startBackupImport,
                             onAutoCheckUpdatesChange = viewModel::setAutoCheckUpdates,
                             onUnhideApp = { viewModel.setAppHidden(it, hidden = false) },
                             onCheckUpdatesNow = { viewModel.checkForUpdates(silent = false) },
@@ -850,6 +1043,7 @@ class MainActivity : ComponentActivity() {
                                 showWidgetPicker = true
                             },
                             onToggleWidgetEditMode = { editingWidgetStackId = "ALL" },
+                            onOpenPageManager = { showPageManager = true },
                             onAddHomePage = {
                                 val nextPagerIdx = totalPagerPages
                                     .coerceAtMost(LauncherPreferences.MAX_HOME_PAGES - 1 + mainPagerIndex)
@@ -1008,6 +1202,7 @@ class MainActivity : ComponentActivity() {
                             isInHome = isInHome,
                             isInDock = uiState.layout.dockKeys.contains(app.componentKey),
                             isHidden = uiState.layout.hiddenKeys.contains(app.componentKey),
+                            isHomeLayoutLocked = uiState.settings.lockHomeLayout,
                             isCustomDrawerOrder = uiState.settings.drawerSortMode == DrawerSortMode.CUSTOM,
                             homeFolders = uiState.homeFolders,
                             drawerFolders = uiState.layout.drawerFolders,
@@ -1018,6 +1213,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onToggleHome = { viewModel.toggleAppOnHome(app, currentLogicalPage) },
                             onToggleDock = { viewModel.toggleAppInDock(app) },
+                            onRenameApp = { custom -> viewModel.setCustomAppLabel(app.componentKey, custom) },
                             onAddToHomeFolder = { viewModel.addAppToHomeFolder(it, app) },
                             onCreateHomeFolderWithApp = { viewModel.createHomeFolder(it, app, currentLogicalPage) },
                             onAddToDrawerFolder = { viewModel.addAppToDrawerFolder(it, app) },
@@ -1040,6 +1236,7 @@ class MainActivity : ComponentActivity() {
                             hasWidgets = uiState.hasWidgets,
                             canRemoveCurrentPage = currentPageIsEmpty,
                             isDefaultLauncher = isDefaultLauncher,
+                            isHomeLayoutLocked = uiState.settings.lockHomeLayout,
                             onSetDefaultLauncher = {
                                 showHomeQuickMenu = false
                                 promptSetDefaultLauncher()
@@ -1052,6 +1249,21 @@ class MainActivity : ComponentActivity() {
                             onEditWidgets = {
                                 showHomeQuickMenu = false
                                 editingWidgetStackId = "ALL"
+                            },
+                            onOpenPageManager = {
+                                showHomeQuickMenu = false
+                                showPageManager = true
+                            },
+                            onToggleLockHomeLayout = {
+                                showHomeQuickMenu = false
+                                val nextLocked = !uiState.settings.lockHomeLayout
+                                viewModel.setLockHomeLayout(nextLocked)
+                                if (nextLocked) editingWidgetStackId = null
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    if (nextLocked) "Layout da Tela Inicial travado." else "Layout da Tela Inicial destravado.",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
                             },
                             onAddPage = {
                                 showHomeQuickMenu = false
@@ -1113,10 +1325,41 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    AnimatedVisibility(
+                        visible = showPageManager && !isSettingsOpen && !isWallpaperStudioOpen,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(140)),
+                    ) {
+                        val currentLogical = (homePagerState.currentPage - mainPagerIndex).coerceAtLeast(0)
+                        PageManagerOverlay(
+                            pageCount = uiState.layout.pageCount,
+                            defaultPageIndex = uiState.layout.defaultHomePageIndex,
+                            currentLogicalPage = currentLogical,
+                            homeItems = uiState.layout.homeItems,
+                            isLocked = uiState.settings.lockHomeLayout,
+                            onSelectPage = { logicalIdx ->
+                                coroutineScope.launch {
+                                    homePagerState.animateScrollToPage(mainPagerIndex + logicalIdx)
+                                }
+                            },
+                            onSetDefaultPage = viewModel::setDefaultHomePage,
+                            onSwapPages = viewModel::swapHomePages,
+                            onAddPage = {
+                                val nextPagerIdx = totalPagerPages
+                                    .coerceAtMost(LauncherPreferences.MAX_HOME_PAGES - 1 + mainPagerIndex)
+                                viewModel.addHomePage()
+                                pendingScrollToPage = nextPagerIdx
+                            },
+                            onRemoveEmptyPage = viewModel::removeEmptyPage,
+                            onDismiss = { showPageManager = false },
+                        )
+                    }
+
                     DragPreviewOverlay(
                         dragController = dragController,
                         iconCache = viewModel.iconCache,
                         iconPackVersion = uiState.iconPackVersion,
+                        folderStyle = uiState.settings.folderStyle,
                     )
                 }
             }
@@ -1177,7 +1420,62 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        homeReturnSignal++
+        setIntent(intent)
+        if (!handleIncomingActionIntent(intent)) {
+            homeReturnSignal++
+        }
+    }
+
+    private fun handleIncomingActionIntent(incoming: Intent?): Boolean {
+        if (incoming?.action == ACTION_OPEN_SIDE_PANEL) {
+            pendingExternalSidePanelTab = incoming.getStringExtra(EXTRA_SIDE_PANEL_TAB) ?: "notes"
+            return true
+        }
+        return false
+    }
+
+    private fun launchAppAnimated(app: AppInfo, sourceBounds: Rect?) {
+        viewModel.recordRecentApp(app)
+        SystemActions.launchApp(
+            context = this,
+            app = app,
+            sourceView = window.decorView,
+            sourceBounds = sourceBounds,
+        )
+    }
+
+    private fun shareNoteText(note: QuickNote) {
+        SystemActions.shareText(
+            context = this,
+            subject = note.title.ifBlank { "Nota — Fox Launcher" },
+            body = NoteDocumentExporter.toPlainText(note),
+        )
+    }
+
+    private fun startBackupExport() {
+        awaitingExternalPicker = true
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, LauncherBackupManager.suggestedFileName())
+        }
+        runCatching { exportBackupLauncher.launch(intent) }.onFailure {
+            awaitingExternalPicker = false
+            Toast.makeText(this, "Nenhum seletor de arquivos disponível.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun startBackupImport() {
+        awaitingExternalPicker = true
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "*/*"))
+        }
+        runCatching { importBackupLauncher.launch(intent) }.onFailure {
+            awaitingExternalPicker = false
+            Toast.makeText(this, "Nenhum seletor de arquivos disponível.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onTrimMemory(level: Int) {
@@ -1414,6 +1712,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        const val ACTION_OPEN_SIDE_PANEL = "com.fbarcellos.foxlauncher.ACTION_OPEN_SIDE_PANEL"
+        const val EXTRA_SIDE_PANEL_TAB = "extra_side_panel_tab"
         private const val APPWIDGET_HOST_ID = 1024
         private const val REQUEST_CONFIGURE_WIDGET = 2048
     }

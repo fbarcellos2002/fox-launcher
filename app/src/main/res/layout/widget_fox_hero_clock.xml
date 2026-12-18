@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/fox_hero_clock_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="start|center_vertical"
+    android:orientation="vertical"
+    android:paddingHorizontal="16dp"
+    android:paddingVertical="8dp">
+
+    <TextView
+        android:id="@+id/fox_hero_greeting"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:fontFamily="sans-serif-medium"
+        android:shadowColor="#99000000"
+        android:shadowDx="0"
+        android:shadowDy="1"
+        android:shadowRadius="4"
+        android:text="Olá"
+        android:textColor="#FFFF6A1A"
+        android:textSize="14sp" />
+
+    <TextClock
+        android:id="@+id/fox_hero_time"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:fontFamily="sans-serif-thin"
+        android:format12Hour="h:mm"
+        android:format24Hour="HH:mm"
+        android:includeFontPadding="false"
+        android:shadowColor="#A6000000"
+        android:shadowDx="0"
+        android:shadowDy="2"
+        android:shadowRadius="10"
+        android:textColor="#FFFFFFFF"
+        android:textSize="58sp" />
+
+    <TextClock
+        android:id="@+id/fox_hero_date"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:fontFamily="sans-serif-medium"
+        android:format12Hour="EEEE, d 'de' MMMM"
+        android:format24Hour="EEEE, d 'de' MMMM"
+        android:shadowColor="#99000000"
+        android:shadowDx="0"
+        android:shadowDy="1.5"
+        android:shadowRadius="6"
+        android:textColor="#E6FFFFFF"
+        android:textSize="15sp" />
+
+</LinearLayout>

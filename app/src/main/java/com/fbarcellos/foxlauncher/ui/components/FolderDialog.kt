@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
@@ -50,6 +51,7 @@ import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 import com.fbarcellos.foxlauncher.data.model.BadgeStyle
+import com.fbarcellos.foxlauncher.data.model.FolderStyle
 
 /**
  * Pasta centralizada estilo Samsung One UI (usada tanto na Home quanto na Gaveta de Apps).
@@ -64,8 +66,9 @@ fun FolderDialog(
     iconPackVersion: Int,
     badgeCounts: Map<String, Int>,
     badgeStyle: BadgeStyle,
+    folderStyle: FolderStyle = FolderStyle.TRANSLUCENT,
     onDismiss: () -> Unit,
-    onAppClick: (AppInfo) -> Unit,
+    onAppClick: (AppInfo, Rect?) -> Unit,
     onRemoveAppFromFolder: (AppInfo) -> Unit,
     onAddAppToFolder: (AppInfo) -> Unit,
     onRenameFolder: (String) -> Unit,
@@ -149,10 +152,22 @@ fun FolderDialog(
 
             Spacer(modifier = Modifier.height(18.dp))
 
+            val cardColor = when (folderStyle) {
+                FolderStyle.TRANSLUCENT -> MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
+                FolderStyle.ACCENT_TINT -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
+                FolderStyle.DARK_GLASS -> Color(0xE0111317)
+                FolderStyle.SOLID_SURFACE -> MaterialTheme.colorScheme.surface
+            }
+            val cardContentColor = when (folderStyle) {
+                FolderStyle.ACCENT_TINT -> MaterialTheme.colorScheme.onPrimaryContainer
+                FolderStyle.DARK_GLASS -> Color.White
+                else -> MaterialTheme.colorScheme.onSurface
+            }
+
             Surface(
                 shape = RoundedCornerShape(32.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                contentColor = MaterialTheme.colorScheme.onSurface,
+                color = cardColor,
+                contentColor = cardContentColor,
                 tonalElevation = 6.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -183,12 +198,16 @@ fun FolderDialog(
                                     iconCache = iconCache,
                                     onClick = {
                                         onDismiss()
-                                        onAppClick(app)
+                                        onAppClick(app, null)
+                                    },
+                                    onClickWithBounds = { bounds ->
+                                        onDismiss()
+                                        onAppClick(app, bounds)
                                     },
                                     onLongClick = { onRemoveAppFromFolder(app) },
                                     iconSize = 52.dp,
                                     showLabel = true,
-                                    onWallpaper = false,
+                                    onWallpaper = folderStyle == FolderStyle.DARK_GLASS,
                                     iconPackVersion = iconPackVersion,
                                     badgeCount = badgeCounts[app.packageName] ?: 0,
                                     badgeStyle = badgeStyle,

@@ -89,19 +89,28 @@ fun NotesSidePage(
     onUpdateNote: (id: String, title: String, content: String) -> Unit,
     onToggleNotePin: (id: String) -> Unit,
     onDeleteNote: (id: String) -> Unit,
+    onRestoreNote: (QuickNote) -> Unit,
     onCreateTaskList: (onCreated: (String) -> Unit) -> Unit,
     onRenameTaskList: (listId: String, title: String) -> Unit,
     onToggleTaskListPin: (listId: String) -> Unit,
     onDeleteTaskList: (listId: String) -> Unit,
+    onRestoreTaskList: (TaskList) -> Unit,
     onAddTaskToList: (listId: String?, text: String, onListResolved: (String) -> Unit) -> Unit,
     onToggleTaskInList: (listId: String, taskId: String) -> Unit,
     onDeleteTaskInList: (listId: String, taskId: String) -> Unit,
     onClearCompletedTasksInList: (listId: String) -> Unit,
     onExportNote: (QuickNote, NoteExportFormat) -> Unit,
     onPrintNote: (QuickNote) -> Unit,
+    onShareNote: (QuickNote) -> Unit,
+    externalSelectionRequest: Pair<Boolean, String>? = null,
+    onExternalSelectionConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var activeTab by remember { mutableStateOf(SidePanelTab.NOTES) }
+    var showSearchBar by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var undoNote by remember { mutableStateOf<QuickNote?>(null) }
+    var undoTaskList by remember { mutableStateOf<TaskList?>(null) }
 
     val sortedNotes = remember(notes) {
         notes.sortedWith(compareByDescending<QuickNote> { it.pinned }.thenByDescending { it.updatedAt })
@@ -110,11 +119,54 @@ fun NotesSidePage(
         taskLists.sortedWith(compareByDescending<TaskList> { it.pinned }.thenByDescending { it.updatedAt })
     }
 
+    val trimmedSearch = searchQuery.trim()
+    val displayedNotes = remember(sortedNotes, trimmedSearch) {
+        if (trimmedSearch.isEmpty()) {
+            sortedNotes
+        } else {
+            sortedNotes.filter {
+                it.title.contains(trimmedSearch, ignoreCase = true) ||
+                    it.content.contains(trimmedSearch, ignoreCase = true)
+            }
+        }
+    }
+    val displayedTaskLists = remember(sortedTaskLists, trimmedSearch) {
+        if (trimmedSearch.isEmpty()) {
+            sortedTaskLists
+        } else {
+            sortedTaskLists.filter { list ->
+                list.title.contains(trimmedSearch, ignoreCase = true) ||
+                    list.tasks.any { it.text.contains(trimmedSearch, ignoreCase = true) }
+            }
+        }
+    }
+
     var selectedNoteId by remember { mutableStateOf<String?>(null) }
     var selectedTaskListId by remember { mutableStateOf<String?>(null) }
 
-    val activeNote = remember(sortedNotes, selectedNoteId) {
-        sortedNotes.firstOrNull { it.id == selectedNoteId } ?: sortedNotes.firstOrNull()
+    // Seleciona aba/nota/lista automaticamente quando aberto pela Busca da Gaveta ou pelo Widget
+    LaunchedEffect(externalSelectionRequest) {
+        val req = externalSelectionRequest ?: return@LaunchedEffect
+        val (isTasks, targetId) = req
+        showSearchBar = false
+        searchQuery = ""
+        activeTab = if (isTasks) SidePanelTab.TASKS else SidePanelTab.NOTES
+        if (targetId.isNotBlank()) {
+            if (isTasks) selectedTaskListId = targetId else selectedNoteId = targetId
+        }
+        onExternalSelectionConsumed()
+    }
+
+    LaunchedEffect(undoNote?.id, undoTaskList?.id) {
+        if (undoNote != null || undoTaskList != null) {
+            delay(5_000L)
+            undoNote = null
+            undoTaskList = null
+        }
+    }
+
+    val activeNote = remember(displayedNotes, selectedNoteId) {
+        displayedNotes.firstOrNull { it.id == selectedNoteId } ?: displayedNotes.firstOrNull()
     }
     LaunchedEffect(activeNote?.id) {
         if (activeNote != null && selectedNoteId != activeNote.id) {
@@ -122,8 +174,8 @@ fun NotesSidePage(
         }
     }
 
-    val activeTaskList = remember(sortedTaskLists, selectedTaskListId) {
-        sortedTaskLists.firstOrNull { it.id == selectedTaskListId } ?: sortedTaskLists.firstOrNull()
+    val activeTaskList = remember(displayedTaskLists, selectedTaskListId) {
+        displayedTaskLists.firstOrNull { it.id == selectedTaskListId } ?: displayedTaskLists.firstOrNull()
     }
     LaunchedEffect(activeTaskList?.id) {
         if (activeTaskList != null && selectedTaskListId != activeTaskList.id) {
@@ -230,36 +282,77 @@ fun NotesSidePage(
                     )
                 }
 
-                Button(
-                    onClick = {
-                        if (activeTab == SidePanelTab.NOTES) createAndSelectNote() else createAndSelectTaskList()
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(16.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_add),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = if (activeTab == SidePanelTab.NOTES) "Nota" else "Lista",
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
+                    IconButton(
+                        onClick = {
+                            showSearchBar = !showSearchBar
+                            if (!showSearchBar) searchQuery = ""
+                        },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(if (showSearchBar) R.drawable.ic_close else R.drawable.ic_search),
+                            contentDescription = "Buscar notas e tarefas",
+                            tint = if (showSearchBar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            if (activeTab == SidePanelTab.NOTES) createAndSelectNote() else createAndSelectTaskList()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_add),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = if (activeTab == SidePanelTab.NOTES) "Nota" else "Lista",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }
 
+        if (showSearchBar) {
+            Spacer(modifier = Modifier.height(6.dp))
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        if (activeTab == SidePanelTab.NOTES) "Buscar em notas..." else "Buscar em listas e tarefas...",
+                    )
+                },
+                shape = RoundedCornerShape(18.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
         if (activeTab == SidePanelTab.NOTES) {
             NotesTabContent(
-                sortedNotes = sortedNotes,
+                sortedNotes = displayedNotes,
                 activeNote = activeNote,
                 hubListState = notesHubState,
                 titleDraft = titleDraft,
@@ -276,14 +369,25 @@ fun NotesSidePage(
                 onCreateNote = createAndSelectNote,
                 onUpdateNote = onUpdateNote,
                 onTogglePin = onToggleNotePin,
-                onDeleteNote = onDeleteNote,
+                onDeleteNote = { id ->
+                    val base = sortedNotes.firstOrNull { it.id == id }
+                    val deleted = if (base != null && activeNote?.id == id) {
+                        base.copy(title = titleDraft, content = contentDraft)
+                    } else {
+                        base
+                    }
+                    undoTaskList = null
+                    undoNote = deleted
+                    onDeleteNote(id)
+                },
                 onExportNote = onExportNote,
                 onPrintNote = onPrintNote,
+                onShareNote = onShareNote,
                 modifier = Modifier.weight(1f),
             )
         } else {
             TasksTabContent(
-                sortedTaskLists = sortedTaskLists,
+                sortedTaskLists = displayedTaskLists,
                 activeTaskList = activeTaskList,
                 hubListState = tasksHubState,
                 titleDraft = taskListTitleDraft,
@@ -299,7 +403,12 @@ fun NotesSidePage(
                 },
                 onRenameTaskList = onRenameTaskList,
                 onTogglePin = onToggleTaskListPin,
-                onDeleteTaskList = onDeleteTaskList,
+                onDeleteTaskList = { id ->
+                    val deleted = sortedTaskLists.firstOrNull { it.id == id }
+                    undoNote = null
+                    undoTaskList = deleted
+                    onDeleteTaskList(id)
+                },
                 onAddTask = { text ->
                     onAddTaskToList(activeTaskList?.id, text) { resolvedId ->
                         selectedTaskListId = resolvedId
@@ -311,8 +420,61 @@ fun NotesSidePage(
                 onClearCompleted = onClearCompletedTasksInList,
                 onExportList = { list, format -> onExportNote(list.asExportableNote(), format) },
                 onPrintList = { list -> onPrintNote(list.asExportableNote()) },
+                onShareList = { list -> onShareNote(list.asExportableNote()) },
                 modifier = Modifier.weight(1f),
             )
+        }
+    }
+
+    // Banner flutuante "Desfazer" ao apagar nota ou lista de tarefas
+    val pendingUndoNote = undoNote
+    val pendingUndoList = undoTaskList
+    if (pendingUndoNote != null || pendingUndoList != null) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.inverseSurface,
+            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = if (pendingUndoNote != null) "Nota excluída" else "Lista de tarefas excluída",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = {
+                        if (pendingUndoNote != null) {
+                            onRestoreNote(pendingUndoNote)
+                            activeTab = SidePanelTab.NOTES
+                            selectedNoteId = pendingUndoNote.id
+                            undoNote = null
+                        } else if (pendingUndoList != null) {
+                            onRestoreTaskList(pendingUndoList)
+                            activeTab = SidePanelTab.TASKS
+                            selectedTaskListId = pendingUndoList.id
+                            undoTaskList = null
+                        }
+                    },
+                ) {
+                    Text(
+                        text = "Desfazer",
+                        color = MaterialTheme.colorScheme.inversePrimary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
         }
     }
     }
@@ -370,6 +532,7 @@ private fun NotesTabContent(
     onDeleteNote: (String) -> Unit,
     onExportNote: (QuickNote, NoteExportFormat) -> Unit,
     onPrintNote: (QuickNote) -> Unit,
+    onShareNote: (QuickNote) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showExportMenu by remember { mutableStateOf(false) }
@@ -511,6 +674,10 @@ private fun NotesTabContent(
                             ExportPrintMenuButton(
                                 expanded = showExportMenu,
                                 onExpandedChange = { showExportMenu = it },
+                                onShare = {
+                                    onUpdateNote(activeNote.id, titleDraft, contentDraft)
+                                    onShareNote(exportSnapshot)
+                                },
                                 onExport = { fmt ->
                                     onUpdateNote(activeNote.id, titleDraft, contentDraft)
                                     onExportNote(exportSnapshot, fmt)
@@ -638,6 +805,7 @@ private fun TasksTabContent(
     onClearCompleted: (String) -> Unit,
     onExportList: (TaskList, NoteExportFormat) -> Unit,
     onPrintList: (TaskList) -> Unit,
+    onShareList: (TaskList) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showExportMenu by remember { mutableStateOf(false) }
@@ -733,6 +901,10 @@ private fun TasksTabContent(
                             ExportPrintMenuButton(
                                 expanded = showExportMenu,
                                 onExpandedChange = { showExportMenu = it },
+                                onShare = {
+                                    onRenameTaskList(activeTaskList.id, titleDraft)
+                                    onShareList(exportList)
+                                },
                                 onExport = { fmt ->
                                     onRenameTaskList(activeTaskList.id, titleDraft)
                                     onExportList(exportList, fmt)
@@ -971,6 +1143,7 @@ private fun HubChip(
 private fun ExportPrintMenuButton(
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
+    onShare: () -> Unit,
     onExport: (NoteExportFormat) -> Unit,
     onPrint: () -> Unit,
 ) {
@@ -978,7 +1151,7 @@ private fun ExportPrintMenuButton(
         IconButton(onClick = { onExpandedChange(true) }) {
             Icon(
                 painter = painterResource(R.drawable.ic_update),
-                contentDescription = "Baixar ou imprimir",
+                contentDescription = "Compartilhar, baixar ou imprimir",
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp),
             )
@@ -987,6 +1160,13 @@ private fun ExportPrintMenuButton(
             expanded = expanded,
             onDismissRequest = { onExpandedChange(false) },
         ) {
+            DropdownMenuItem(
+                text = { Text("Compartilhar...") },
+                onClick = {
+                    onExpandedChange(false)
+                    onShare()
+                },
+            )
             DropdownMenuItem(
                 text = { Text("Baixar como Texto (.txt)") },
                 onClick = {

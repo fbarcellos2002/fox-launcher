@@ -17,9 +17,11 @@ import com.fbarcellos.foxlauncher.data.model.CompatibilityProfile
 import com.fbarcellos.foxlauncher.data.model.DrawerFolder
 import com.fbarcellos.foxlauncher.data.model.DrawerMode
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
+import com.fbarcellos.foxlauncher.data.model.FolderStyle
 import com.fbarcellos.foxlauncher.data.model.HomeGridMath
 import com.fbarcellos.foxlauncher.data.model.HomeItem
 import com.fbarcellos.foxlauncher.data.model.HomeLayoutState
+import com.fbarcellos.foxlauncher.data.model.HomeSwipeDownAction
 import com.fbarcellos.foxlauncher.data.model.LauncherSettings
 import com.fbarcellos.foxlauncher.data.model.LeftPageMode
 import com.fbarcellos.foxlauncher.data.model.NoteTask
@@ -32,6 +34,7 @@ import com.fbarcellos.foxlauncher.data.model.TaskList
 import com.fbarcellos.foxlauncher.data.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -62,9 +65,15 @@ class LauncherPreferences(context: Context) {
         val SHOW_HOME_LABELS = booleanPreferencesKey("show_home_labels")
         val LEFT_PAGE_MODE = stringPreferencesKey("left_page_mode")
         val COMPATIBILITY_PROFILE = stringPreferencesKey("compatibility_profile")
+        val LOCK_HOME_LAYOUT = booleanPreferencesKey("lock_home_layout")
+        val HOME_SWIPE_DOWN_ACTION = stringPreferencesKey("home_swipe_down_action")
+        val FOLDER_STYLE = stringPreferencesKey("folder_style")
+        val SHOW_RECENT_APPS_IN_DRAWER = booleanPreferencesKey("show_recent_apps_in_drawer")
+        val LOCK_HIDDEN_APPS = booleanPreferencesKey("lock_hidden_apps")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
 
         val HOME_PAGE_COUNT = intPreferencesKey("home_page_count")
+        val DEFAULT_HOME_PAGE_INDEX = intPreferencesKey("default_home_page_index")
         val HOME_ITEMS_JSON = stringPreferencesKey("home_items_json")
         val DRAWER_FOLDERS_JSON = stringPreferencesKey("drawer_folders_json")
         val DRAWER_CUSTOM_ORDER_JSON = stringPreferencesKey("drawer_custom_order_json")
@@ -72,6 +81,8 @@ class LauncherPreferences(context: Context) {
         val TASK_LISTS_JSON = stringPreferencesKey("task_lists_json")
         val DOCK_APPS_JSON = stringPreferencesKey("dock_apps_json")
         val HIDDEN_APPS = stringSetPreferencesKey("hidden_apps")
+        val RECENT_APP_KEYS_JSON = stringPreferencesKey("recent_app_keys_json")
+        val CUSTOM_APP_LABELS_JSON = stringPreferencesKey("custom_app_labels_json")
         val INITIALIZED = booleanPreferencesKey("layout_initialized")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
 
@@ -99,6 +110,11 @@ class LauncherPreferences(context: Context) {
             showAppLabelsOnHome = prefs[Keys.SHOW_HOME_LABELS] ?: true,
             leftPageMode = prefs.enumValue(Keys.LEFT_PAGE_MODE, LeftPageMode.NOTES),
             compatibilityProfile = prefs.enumValue(Keys.COMPATIBILITY_PROFILE, CompatibilityProfile.AUTO),
+            lockHomeLayout = prefs[Keys.LOCK_HOME_LAYOUT] ?: false,
+            homeSwipeDownAction = prefs.enumValue(Keys.HOME_SWIPE_DOWN_ACTION, HomeSwipeDownAction.NOTIFICATIONS),
+            folderStyle = prefs.enumValue(Keys.FOLDER_STYLE, FolderStyle.TRANSLUCENT),
+            showRecentAppsInDrawer = prefs[Keys.SHOW_RECENT_APPS_IN_DRAWER] ?: true,
+            lockHiddenApps = prefs[Keys.LOCK_HIDDEN_APPS] ?: false,
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
         )
     }.distinctUntilChanged()
@@ -107,12 +123,15 @@ class LauncherPreferences(context: Context) {
         val homeItems = resolveHomeItems(prefs, prefs.gridCols(), prefs.homeRows())
         val maxPageUsed = (homeItems.maxOfOrNull { it.page } ?: 0) + 1
         val savedPages = (prefs[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, MAX_HOME_PAGES)
+        val totalPages = maxOf(savedPages, maxPageUsed).coerceIn(1, MAX_HOME_PAGES)
+        val defaultPage = (prefs[Keys.DEFAULT_HOME_PAGE_INDEX] ?: 0).coerceIn(0, totalPages - 1)
 
         val parsedNotes = parseNotes(prefs[Keys.NOTES_JSON])
         val parsedTaskLists = resolveTaskLists(prefs, parsedNotes)
 
         HomeLayoutState(
-            pageCount = maxOf(savedPages, maxPageUsed).coerceIn(1, MAX_HOME_PAGES),
+            pageCount = totalPages,
+            defaultHomePageIndex = defaultPage,
             dockKeys = parseStringList(prefs[Keys.DOCK_APPS_JSON]),
             homeItems = homeItems,
             drawerFolders = parseDrawerFolders(prefs[Keys.DRAWER_FOLDERS_JSON]),
@@ -120,6 +139,8 @@ class LauncherPreferences(context: Context) {
             notes = parsedNotes,
             taskLists = parsedTaskLists,
             hiddenKeys = prefs[Keys.HIDDEN_APPS] ?: emptySet(),
+            recentAppKeys = parseStringList(prefs[Keys.RECENT_APP_KEYS_JSON]),
+            customAppLabels = parseStringMap(prefs[Keys.CUSTOM_APP_LABELS_JSON]),
             initialized = prefs[Keys.INITIALIZED] ?: false,
         )
     }.distinctUntilChanged()
@@ -194,8 +215,41 @@ class LauncherPreferences(context: Context) {
     suspend fun setLeftPageMode(mode: LeftPageMode) = editKey(Keys.LEFT_PAGE_MODE, mode.name)
     suspend fun setCompatibilityProfile(profile: CompatibilityProfile) =
         editKey(Keys.COMPATIBILITY_PROFILE, profile.name)
+    suspend fun setLockHomeLayout(locked: Boolean) = editKey(Keys.LOCK_HOME_LAYOUT, locked)
+    suspend fun setHomeSwipeDownAction(action: HomeSwipeDownAction) =
+        editKey(Keys.HOME_SWIPE_DOWN_ACTION, action.name)
+    suspend fun setFolderStyle(style: FolderStyle) = editKey(Keys.FOLDER_STYLE, style.name)
+    suspend fun setShowRecentAppsInDrawer(show: Boolean) = editKey(Keys.SHOW_RECENT_APPS_IN_DRAWER, show)
+    suspend fun setLockHiddenApps(locked: Boolean) = editKey(Keys.LOCK_HIDDEN_APPS, locked)
     suspend fun setAutoCheckUpdates(enabled: Boolean) = editKey(Keys.AUTO_CHECK_UPDATES, enabled)
     suspend fun setLastUpdateCheck(timestampMs: Long) = editKey(Keys.LAST_UPDATE_CHECK_MS, timestampMs)
+
+    suspend fun recordRecentApp(componentKey: String) {
+        if (componentKey.isBlank()) return
+        dataStore.edit { prefs ->
+            val updated = buildList(MAX_RECENT_APPS) {
+                add(componentKey)
+                parseStringList(prefs[Keys.RECENT_APP_KEYS_JSON])
+                    .filterNot { it == componentKey }
+                    .take(MAX_RECENT_APPS - 1)
+                    .forEach(::add)
+            }
+            prefs[Keys.RECENT_APP_KEYS_JSON] = encodeStringList(updated)
+        }
+    }
+
+    suspend fun setCustomAppLabel(componentKey: String, customLabel: String?) {
+        dataStore.edit { prefs ->
+            val map = parseStringMap(prefs[Keys.CUSTOM_APP_LABELS_JSON]).toMutableMap()
+            val cleaned = customLabel?.trim().orEmpty()
+            if (cleaned.isEmpty()) {
+                map.remove(componentKey)
+            } else {
+                map[componentKey] = cleaned.take(32)
+            }
+            prefs[Keys.CUSTOM_APP_LABELS_JSON] = encodeStringMap(map)
+        }
+    }
 
     private suspend fun <T> editKey(key: Preferences.Key<T>, value: T) {
         dataStore.edit { it[key] = value }
@@ -271,13 +325,63 @@ class LauncherPreferences(context: Context) {
         }
     }
 
-    suspend fun removeEmptyPage(pageIndex: Int) = editHome { items, _, _, pageCount ->
-        val total = maxOf(pageCount, (items.maxOfOrNull { it.page } ?: 0) + 1)
-        if (total <= 1 || pageIndex !in 0 until total || items.any { it.page == pageIndex }) {
-            return@editHome null
+    suspend fun removeEmptyPage(pageIndex: Int) {
+        dataStore.edit { prefs ->
+            val cols = prefs.gridCols()
+            val rows = prefs.homeRows()
+            val items = resolveHomeItems(prefs, cols, rows)
+            val savedPages = (prefs[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, MAX_HOME_PAGES)
+            val total = maxOf(savedPages, (items.maxOfOrNull { it.page } ?: 0) + 1)
+            if (total <= 1 || pageIndex !in 0 until total || items.any { it.page == pageIndex }) {
+                return@edit
+            }
+            val shifted = items.map { if (it.page > pageIndex) it.withPage(it.page - 1) else it }
+            val newTotal = (total - 1).coerceAtLeast(1)
+            saveHomeItems(prefs, shifted, newTotal)
+            val currentDefault = (prefs[Keys.DEFAULT_HOME_PAGE_INDEX] ?: 0).coerceIn(0, total - 1)
+            val newDefault = when {
+                currentDefault == pageIndex -> 0
+                currentDefault > pageIndex -> currentDefault - 1
+                else -> currentDefault
+            }.coerceIn(0, newTotal - 1)
+            prefs[Keys.DEFAULT_HOME_PAGE_INDEX] = newDefault
         }
-        val shifted = items.map { if (it.page > pageIndex) it.withPage(it.page - 1) else it }
-        HomeEditResult(shifted, (total - 1).coerceAtLeast(1))
+    }
+
+    suspend fun setDefaultHomePage(pageIndex: Int) {
+        dataStore.edit { prefs ->
+            val total = (prefs[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, MAX_HOME_PAGES)
+            prefs[Keys.DEFAULT_HOME_PAGE_INDEX] = pageIndex.coerceIn(0, total - 1)
+        }
+    }
+
+    suspend fun swapHomePages(pageA: Int, pageB: Int) {
+        if (pageA == pageB) return
+        dataStore.edit { prefs ->
+            val cols = prefs.gridCols()
+            val rows = prefs.homeRows()
+            val items = resolveHomeItems(prefs, cols, rows)
+            val savedPages = (prefs[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, MAX_HOME_PAGES)
+            val total = maxOf(savedPages, (items.maxOfOrNull { it.page } ?: 0) + 1)
+            if (pageA !in 0 until total || pageB !in 0 until total) return@edit
+
+            val swapped = items.map { item ->
+                when (item.page) {
+                    pageA -> item.withPage(pageB)
+                    pageB -> item.withPage(pageA)
+                    else -> item
+                }
+            }
+            saveHomeItems(prefs, swapped, total)
+
+            val currentDefault = (prefs[Keys.DEFAULT_HOME_PAGE_INDEX] ?: 0).coerceIn(0, total - 1)
+            val newDefault = when (currentDefault) {
+                pageA -> pageB
+                pageB -> pageA
+                else -> currentDefault
+            }
+            prefs[Keys.DEFAULT_HOME_PAGE_INDEX] = newDefault
+        }
     }
 
     suspend fun addAppToHome(componentKey: String, preferredPage: Int = 0) =
@@ -682,6 +786,14 @@ class LauncherPreferences(context: Context) {
         }
     }
 
+    suspend fun restoreNote(note: QuickNote) {
+        dataStore.edit { prefs ->
+            val current = parseNotes(prefs[Keys.NOTES_JSON]).filterNot { it.id == note.id }.toMutableList()
+            current.add(0, note)
+            prefs[Keys.NOTES_JSON] = encodeNotes(current)
+        }
+    }
+
     // --- Listas de Tarefas independentes (separadas das notas!) ---
 
     suspend fun createTaskList(title: String = ""): String {
@@ -730,6 +842,82 @@ class LauncherPreferences(context: Context) {
                 .filterNot { it.id == listId }
             prefs[Keys.TASK_LISTS_JSON] = encodeTaskLists(current)
         }
+    }
+
+    suspend fun restoreTaskList(taskList: TaskList) {
+        dataStore.edit { prefs ->
+            val current = resolveTaskLists(prefs, parseNotes(prefs[Keys.NOTES_JSON]))
+                .filterNot { it.id == taskList.id }
+                .toMutableList()
+            current.add(0, taskList)
+            prefs[Keys.TASK_LISTS_JSON] = encodeTaskLists(current)
+        }
+    }
+
+    // --- Backup e Restauração completos (.json) ---
+
+    suspend fun exportBackupJson(): String {
+        val settings = settingsFlow.first()
+        val layout = layoutFlow.first()
+        return LauncherBackupManager.encodeBackup(settings, layout)
+    }
+
+    suspend fun importBackupJson(rawJson: String): Result<BackupImportSummary> {
+        val decoded = LauncherBackupManager.decodeBackup(rawJson)
+        val payload = decoded.getOrElse { return Result.failure(it) }
+        val s = payload.settings
+        val l = payload.layout
+
+        dataStore.edit { prefs ->
+            prefs[Keys.DRAWER_MODE] = s.drawerMode.name
+            prefs[Keys.SEARCH_BAR_POSITION] = s.searchBarPosition.name
+            prefs[Keys.DRAWER_SORT_MODE] = s.drawerSortMode.name
+            prefs[Keys.SHOW_ALPHABET_INDEX] = s.showAlphabetIndex
+            prefs[Keys.THEME_MODE] = s.themeMode.name
+            prefs[Keys.COLOR_SOURCE] = s.colorSource.name
+            prefs[Keys.ICON_PACK_PACKAGE] = s.iconPackPackage
+            prefs[Keys.ICON_SCALE_PERCENT] = s.iconScalePercent
+            prefs[Keys.BADGE_STYLE] = s.badgeStyle.name
+            prefs[Keys.GRID_COLUMNS] = s.gridColumns
+            prefs[Keys.HOME_ROWS] = s.homeRows
+            prefs[Keys.DRAWER_ROWS] = s.drawerRows
+            prefs[Keys.ENABLE_BLUR] = s.enableBlur
+            prefs[Keys.SHOW_HOME_LABELS] = s.showAppLabelsOnHome
+            prefs[Keys.LEFT_PAGE_MODE] = s.leftPageMode.name
+            prefs[Keys.COMPATIBILITY_PROFILE] = s.compatibilityProfile.name
+            prefs[Keys.LOCK_HOME_LAYOUT] = s.lockHomeLayout
+            prefs[Keys.HOME_SWIPE_DOWN_ACTION] = s.homeSwipeDownAction.name
+            prefs[Keys.FOLDER_STYLE] = s.folderStyle.name
+            prefs[Keys.SHOW_RECENT_APPS_IN_DRAWER] = s.showRecentAppsInDrawer
+            prefs[Keys.LOCK_HIDDEN_APPS] = s.lockHiddenApps
+            prefs[Keys.AUTO_CHECK_UPDATES] = s.autoCheckUpdates
+
+            // Mantém eventuais widgets já vinculados localmente neste aparelho, restaurando apps/pastas do backup
+            val existingWidgets = resolveHomeItems(prefs, s.gridColumns, s.homeRows)
+                .filterIsInstance<PlacedWidgetStack>()
+            val mergedHomeItems = l.homeItems + existingWidgets
+            val maxPage = maxOf(l.pageCount, (mergedHomeItems.maxOfOrNull { it.page } ?: 0) + 1)
+                .coerceIn(1, MAX_HOME_PAGES)
+
+            saveHomeItems(prefs, mergedHomeItems, maxPage)
+            prefs[Keys.DEFAULT_HOME_PAGE_INDEX] = l.defaultHomePageIndex.coerceIn(0, maxPage - 1)
+            prefs[Keys.DOCK_APPS_JSON] = encodeStringList(l.dockKeys)
+            prefs[Keys.DRAWER_FOLDERS_JSON] = encodeDrawerFolders(l.drawerFolders)
+            prefs[Keys.DRAWER_CUSTOM_ORDER_JSON] = encodeStringList(l.drawerCustomOrder)
+            prefs[Keys.NOTES_JSON] = encodeNotes(l.notes)
+            prefs[Keys.TASK_LISTS_JSON] = encodeTaskLists(l.taskLists)
+            prefs[Keys.HIDDEN_APPS] = l.hiddenKeys
+            prefs[Keys.CUSTOM_APP_LABELS_JSON] = encodeStringMap(l.customAppLabels)
+            prefs[Keys.INITIALIZED] = true
+        }
+
+        return Result.success(
+            BackupImportSummary(
+                homeItemsRestored = l.homeItems.size,
+                notesRestored = l.notes.size,
+                taskListsRestored = l.taskLists.size,
+            ),
+        )
     }
 
     suspend fun addTaskToList(listId: String?, text: String): String? {
@@ -1148,6 +1336,29 @@ class LauncherPreferences(context: Context) {
 
     private fun encodeStringList(list: List<String>): String = list.toJsonArray().toString()
 
+    private fun parseStringMap(json: String?): Map<String, String> {
+        if (json.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(json)
+            val result = LinkedHashMap<String, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optString(k).trim()
+                if (k.isNotBlank() && v.isNotBlank()) result[k] = v
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeStringMap(map: Map<String, String>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank()) obj.put(k, v)
+        }
+        return obj.toString()
+    }
+
     private fun JSONArray?.toStringList(): List<String> {
         if (this == null) return emptyList()
         return List(length()) { optString(it) }.filter { it.isNotBlank() }
@@ -1156,6 +1367,7 @@ class LauncherPreferences(context: Context) {
     private fun List<String>.toJsonArray(): JSONArray = JSONArray().apply { forEach { put(it) } }
 
     companion object {
+        const val MAX_RECENT_APPS = 5
         const val MAX_DOCK_APPS = 5
         const val MAX_HOME_PAGES = 7
         const val MIN_HOME_PAGE = -1
