@@ -2,6 +2,8 @@ package com.fbarcellos.foxlauncher.ui.home
 
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,12 +20,14 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,7 +39,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +53,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -123,10 +132,16 @@ fun HomeScreen(
     val hasLeftPage = settings.leftPageMode != LeftPageMode.OFF
     val mainPagerIndex = if (hasLeftPage) 1 else 0
     val totalPagerPages = layout.pageCount.coerceAtLeast(1) + if (hasLeftPage) 1 else 0
-    val isOnNotesPage = settings.leftPageMode == LeftPageMode.NOTES && pagerState.currentPage == 0
-    val minDraggablePagerIndex = if (settings.leftPageMode == LeftPageMode.NOTES) 1 else 0
+    val isNotesEnabled = settings.leftPageMode == LeftPageMode.NOTES
+    val isOnNotesPage by remember(isNotesEnabled, pagerState) {
+        derivedStateOf { isNotesEnabled && pagerState.currentPage == 0 }
+    }
+    val minDraggablePagerIndex = if (isNotesEnabled) 1 else 0
     val accentColor = MaterialTheme.colorScheme.primary
     val onAccentColor = MaterialTheme.colorScheme.onPrimary
+    val density = LocalDensity.current
+    var dockHeightPx by remember { mutableIntStateOf(with(density) { 86.dp.roundToPx() }) }
+    val dockReserveDp = with(density) { dockHeightPx.toDp() }
 
     dragController.gridColumns = settings.gridColumns
     dragController.gridRows = settings.homeRows
@@ -206,71 +221,91 @@ fun HomeScreen(
                 onUpdateBadgeClick = onUpdateBadgeClick,
             )
 
-            // Pager Multipágina da Tela Inicial (inclui Bloco de Notas ou Página Extra à esquerda!)
-            HorizontalPager(
+            // Pager Multipágina com física de mola fluida (120Hz) + Dock sincronizado 1:1 com o swipe!
+            val pagerFling = PagerDefaults.flingBehavior(
                 state = pagerState,
-                userScrollEnabled = !dragController.isInteractingWithTile,
+                snapAnimationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 360f,
+                ),
+            )
+
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-            ) { pagerIndex ->
-                val logicalPage = pagerIndex - mainPagerIndex
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    flingBehavior = pagerFling,
+                    userScrollEnabled = !dragController.isInteractingWithTile,
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier.fillMaxSize(),
+                ) { pagerIndex ->
+                    val logicalPage = pagerIndex - mainPagerIndex
 
-                if (logicalPage == -1 && settings.leftPageMode == LeftPageMode.NOTES) {
-                    NotesSidePage(
-                        notes = layout.notes,
-                        taskLists = layout.taskLists,
-                        onCreateNote = onCreateNote,
-                        onUpdateNote = onUpdateNote,
-                        onToggleNotePin = onToggleNotePin,
-                        onDeleteNote = onDeleteNote,
-                        onCreateTaskList = onCreateTaskList,
-                        onRenameTaskList = onRenameTaskList,
-                        onToggleTaskListPin = onToggleTaskListPin,
-                        onDeleteTaskList = onDeleteTaskList,
-                        onAddTaskToList = onAddTaskToList,
-                        onToggleTaskInList = onToggleTaskInList,
-                        onDeleteTaskInList = onDeleteTaskInList,
-                        onClearCompletedTasksInList = onClearCompletedTasksInList,
-                        onExportNote = onExportNote,
-                        onPrintNote = onPrintNote,
-                    )
-                    return@HorizontalPager
-                }
+                    if (logicalPage == -1 && isNotesEnabled) {
+                        NotesSidePage(
+                            notes = layout.notes,
+                            taskLists = layout.taskLists,
+                            onCreateNote = onCreateNote,
+                            onUpdateNote = onUpdateNote,
+                            onToggleNotePin = onToggleNotePin,
+                            onDeleteNote = onDeleteNote,
+                            onCreateTaskList = onCreateTaskList,
+                            onRenameTaskList = onRenameTaskList,
+                            onToggleTaskListPin = onToggleTaskListPin,
+                            onDeleteTaskList = onDeleteTaskList,
+                            onAddTaskToList = onAddTaskToList,
+                            onToggleTaskInList = onToggleTaskInList,
+                            onDeleteTaskInList = onDeleteTaskInList,
+                            onClearCompletedTasksInList = onClearCompletedTasksInList,
+                            onExportNote = onExportNote,
+                            onPrintNote = onPrintNote,
+                            modifier = Modifier
+                                .navigationBarsPadding()
+                                .padding(bottom = 24.dp),
+                        )
+                        return@HorizontalPager
+                    }
 
-                val pageItems = remember(layout.homeItems, logicalPage) {
-                    layout.homeItems.filter { it.page == logicalPage }
-                }
+                    val pageItems = remember(layout.homeItems, logicalPage) {
+                        layout.homeItems.filter { it.page == logicalPage }
+                    }
 
-                Box(modifier = Modifier.fillMaxSize()) {
-                    // Camada irmã de fundo: só recebe toques em áreas REALMENTE vazias da Home!
-                    // Nunca intercepta segurar/arrastar sobre ícones, pastas ou widgets.
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .pointerInput(interactable, editingWidgetStackId) {
-                                detectTapGestures(
-                                    onTap = {
-                                        if (interactable && editingWidgetStackId != null) {
-                                            onExitWidgetEditMode()
-                                        }
-                                    },
-                                    onLongPress = {
-                                        if (interactable && !dragController.isInteractingWithTile) {
-                                            onExitWidgetEditMode()
-                                            onOpenHomeMenu()
-                                        }
-                                    },
-                                )
-                            },
-                    )
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 12.dp),
+                            .padding(bottom = dockReserveDp),
                     ) {
-                        Spacer(modifier = Modifier.height(10.dp))
+                        // Camada irmã de fundo: só recebe toques em áreas REALMENTE vazias da Home!
+                        // Nunca intercepta segurar/arrastar sobre ícones, pastas ou widgets.
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(interactable, editingWidgetStackId) {
+                                    detectTapGestures(
+                                        onTap = {
+                                            if (interactable && editingWidgetStackId != null) {
+                                                onExitWidgetEditMode()
+                                            }
+                                        },
+                                        onLongPress = {
+                                            if (interactable && !dragController.isInteractingWithTile) {
+                                                onExitWidgetEditMode()
+                                                onOpenHomeMenu()
+                                            }
+                                        },
+                                    )
+                                },
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 8.dp),
+                        ) {
+                            Spacer(modifier = Modifier.height(6.dp))
 
                         // Grade livre multipágina (permite espaços vazios em qualquer célula!)
                         BoxWithConstraints(
@@ -449,79 +484,116 @@ fun HomeScreen(
                 }
             }
 
-            // Indicadores de página estilo One UI (ícone de notas à esquerda se ativo + casinha na página principal)
-            Row(
+            // Base fixa com indicadores + Dock deslizando 1:1 com o dedo ao ir/voltar das Notas (zero salto!)
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { if (interactable && !isOnNotesPage) onOpenDrawer() },
-                    )
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
             ) {
-                if (totalPagerPages > 1) {
-                    repeat(totalPagerPages) { idx ->
-                        val active = pagerState.currentPage == idx
-                        when {
-                            idx == 0 && settings.leftPageMode == LeftPageMode.NOTES -> {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_edit),
-                                    contentDescription = "Bloco de notas",
-                                    tint = if (active) accentColor else Color.White.copy(alpha = 0.55f),
-                                    modifier = Modifier
-                                        .padding(horizontal = 4.dp)
-                                        .size(if (active) 13.dp else 11.dp),
-                                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            val notesProgress = if (isNotesEnabled) {
+                                (1f - (pagerState.currentPage + pagerState.currentPageOffsetFraction))
+                                    .coerceIn(0f, 1f)
+                            } else {
+                                0f
                             }
+                            translationY = dockHeightPx * notesProgress
+                        }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { if (interactable && !isOnNotesPage) onOpenDrawer() },
+                        )
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (totalPagerPages > 1) {
+                        repeat(totalPagerPages) { idx ->
+                            val active = pagerState.currentPage == idx
+                            when {
+                                idx == 0 && isNotesEnabled -> {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_edit),
+                                        contentDescription = "Bloco de notas",
+                                        tint = if (active) accentColor else Color.White.copy(alpha = 0.55f),
+                                        modifier = Modifier
+                                            .padding(horizontal = 4.dp)
+                                            .size(if (active) 13.dp else 11.dp),
+                                    )
+                                }
 
-                            idx == mainPagerIndex -> {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_home),
-                                    contentDescription = "Página principal",
-                                    tint = if (active) accentColor else Color.White.copy(alpha = 0.55f),
-                                    modifier = Modifier
-                                        .padding(horizontal = 4.dp)
-                                        .size(if (active) 13.dp else 11.dp),
-                                )
-                            }
+                                idx == mainPagerIndex -> {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_home),
+                                        contentDescription = "Página principal",
+                                        tint = if (active) accentColor else Color.White.copy(alpha = 0.55f),
+                                        modifier = Modifier
+                                            .padding(horizontal = 4.dp)
+                                            .size(if (active) 13.dp else 11.dp),
+                                    )
+                                }
 
-                            else -> {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(horizontal = 4.dp)
-                                        .size(if (active) 8.dp else 6.dp)
-                                        .clip(CircleShape)
-                                        .background(if (active) accentColor else Color.White.copy(alpha = 0.50f)),
-                                )
+                                else -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(horizontal = 4.dp)
+                                            .size(if (active) 8.dp else 6.dp)
+                                            .clip(CircleShape)
+                                            .background(if (active) accentColor else Color.White.copy(alpha = 0.50f)),
+                                    )
+                                }
                             }
                         }
+                    } else {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_arrow_up),
+                            contentDescription = "Abrir gaveta de aplicativos",
+                            tint = Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.size(22.dp),
+                        )
                     }
-                } else {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_arrow_up),
-                        contentDescription = "Abrir gaveta de aplicativos",
-                        tint = Color.White.copy(alpha = 0.72f),
-                        modifier = Modifier.size(22.dp),
-                    )
+                }
+
+                val renderDock = !isOnNotesPage || pagerState.isScrollInProgress
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { sz -> if (sz.height > 0) dockHeightPx = sz.height }
+                        .graphicsLayer {
+                            val notesProgress = if (isNotesEnabled) {
+                                (1f - (pagerState.currentPage + pagerState.currentPageOffsetFraction))
+                                    .coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            }
+                            translationY = size.height * notesProgress
+                            alpha = (1f - notesProgress * 1.25f).coerceIn(0f, 1f)
+                        },
+                ) {
+                    if (renderDock) {
+                        HomeDockSection(
+                            uiState = uiState,
+                            dragController = dragController,
+                            iconCache = iconCache,
+                            draggedDockAppKey = draggedDockAppKey,
+                            interactable = interactable && !isOnNotesPage,
+                            onAppClick = onAppClick,
+                            onDockAppLongClick = onDockAppLongClick,
+                            onHomeDragEnd = onHomeDragEnd,
+                        )
+                    } else {
+                        Spacer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(dockReserveDp),
+                        )
+                    }
                 }
             }
-
-            if (!isOnNotesPage) {
-                HomeDockSection(
-                    uiState = uiState,
-                    dragController = dragController,
-                    iconCache = iconCache,
-                    draggedDockAppKey = draggedDockAppKey,
-                    interactable = interactable,
-                    onAppClick = onAppClick,
-                    onDockAppLongClick = onDockAppLongClick,
-                    onHomeDragEnd = onHomeDragEnd,
-                )
-            } else {
-                Spacer(modifier = Modifier.height(10.dp))
             }
         }
     }

@@ -1,5 +1,10 @@
 package com.fbarcellos.foxlauncher.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -18,15 +23,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.fbarcellos.foxlauncher.R
@@ -58,6 +65,7 @@ fun DockBar(
     modifier: Modifier = Modifier,
 ) {
     val config = LocalConfiguration.current
+    val density = LocalDensity.current
     val isCompactHeight = config.screenHeightDp < 540
     val baseDockSize = when {
         isCompactHeight -> 38.dp
@@ -75,8 +83,22 @@ fun DockBar(
         dockApps.size >= LauncherPreferences.MAX_DOCK_APPS
 
     val accent = MaterialTheme.colorScheme.primary
-    val dividerColor = if (isDropHighlighted) accent else Color.White.copy(alpha = 0.22f)
-    val dividerHeight = if (isDropHighlighted) 1.5.dp else 0.75.dp
+    val dividerColor by animateColorAsState(
+        targetValue = if (isDropHighlighted) accent else Color.White.copy(alpha = 0.22f),
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "dockDividerColor",
+    )
+    val dividerHeight by animateDpAsState(
+        targetValue = if (isDropHighlighted) 1.6.dp else 0.75.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "dockDividerHeight",
+    )
+    val shiftPx = with(density) { 10.dp.toPx() }
+    val draggedFromIndex = if (isDraggingFromDock && draggedDockAppKey != null) {
+        dockApps.indexOfFirst { it.componentKey == draggedDockAppKey }
+    } else {
+        -1
+    }
 
     Column(
         modifier = modifier
@@ -100,7 +122,7 @@ fun DockBar(
             modifier = Modifier
                 .widthIn(max = 580.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = dockVerticalPadding),
+                .padding(horizontal = 12.dp, vertical = dockVerticalPadding),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -115,34 +137,77 @@ fun DockBar(
                 dockApps.forEachIndexed { index, app ->
                     val isDraggingThis = draggedDockAppKey == app.componentKey
                     val showInsertBefore = willInsertWithSpace && hoveredSlotIndex == index
-                    val isHoveredReplaceOrReorder = isDropHighlighted &&
-                        hoveredSlotIndex == index &&
-                        !isDraggingThis &&
-                        (willReplaceFullDock || isDraggingFromDock)
+                    val isHoveredReplace = willReplaceFullDock && hoveredSlotIndex == index && !isDraggingThis
 
-                    // Marcador fino de inserção à esquerda quando há espaço (empurra os demais para o lado)
-                    if (showInsertBefore) {
+                    // Deslocamento lateral fluido (spring) abrindo caminho para inserção ou reordenação
+                    val targetShiftX = when {
+                        willInsertWithSpace && hoveredSlotIndex != null && hoveredSlotIndex < dockApps.size -> {
+                            if (index >= hoveredSlotIndex) shiftPx else -shiftPx * 0.45f
+                        }
+                        isDraggingFromDock && draggedFromIndex >= 0 && hoveredSlotIndex != null && !isDraggingThis -> {
+                            when {
+                                hoveredSlotIndex > draggedFromIndex && index in (draggedFromIndex + 1)..hoveredSlotIndex -> -shiftPx
+                                hoveredSlotIndex < draggedFromIndex && index in hoveredSlotIndex until draggedFromIndex -> shiftPx
+                                else -> 0f
+                            }
+                        }
+                        else -> 0f
+                    }
+
+                    val animatedShiftX by animateFloatAsState(
+                        targetValue = targetShiftX,
+                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                        label = "dockShift_$index",
+                    )
+                    val animatedScale by animateFloatAsState(
+                        targetValue = if (isHoveredReplace) 0.88f else 1f,
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                        label = "dockScale_$index",
+                    )
+                    val animatedAlpha by animateFloatAsState(
+                        targetValue = if (isDraggingThis) 0.22f else 1f,
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        label = "dockAlpha_$index",
+                    )
+                    val insertMarkerProgress by animateFloatAsState(
+                        targetValue = if (showInsertBefore) 1f else 0f,
+                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
+                        label = "dockMarker_$index",
+                    )
+
+                    if (insertMarkerProgress > 0.02f) {
                         Box(
                             modifier = Modifier
-                                .padding(horizontal = 2.dp)
+                                .padding(horizontal = 1.dp)
                                 .width(3.dp)
                                 .height(dockIconSize * 0.82f)
+                                .graphicsLayer {
+                                    alpha = insertMarkerProgress
+                                    scaleY = 0.4f + 0.6f * insertMarkerProgress
+                                }
                                 .clip(RoundedCornerShape(50))
                                 .background(accent),
                         )
                     }
 
                     Box(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .graphicsLayer {
+                                translationX = animatedShiftX
+                                scaleX = animatedScale
+                                scaleY = animatedScale
+                                alpha = animatedAlpha
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
                             modifier = Modifier
                                 .clip(SquircleShape)
                                 .then(
-                                    if (isHoveredReplaceOrReorder) {
+                                    if (isHoveredReplace) {
                                         Modifier
-                                            .background(accent.copy(alpha = 0.22f))
+                                            .background(accent.copy(alpha = 0.24f))
                                             .border(1.8.dp, accent, SquircleShape)
                                     } else {
                                         Modifier
@@ -168,7 +233,6 @@ fun DockBar(
                                 onDragMove = onDragMoveFromDock,
                                 onDragEnd = onDragEndFromDock,
                                 onDragCancel = onDragCancelFromDock,
-                                modifier = Modifier.alpha(if (isDraggingThis) 0.25f else 1f),
                             )
                         }
                     }
@@ -177,8 +241,18 @@ fun DockBar(
                 // Slot "+" discreto à direita quando há vaga livre (< 5) durante o arrasto
                 if (willInsertWithSpace) {
                     val isHoveredAdd = hoveredSlotIndex == dockApps.size
+                    val addScale by animateFloatAsState(
+                        targetValue = if (isHoveredAdd) 1.08f else 0.94f,
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                        label = "dockAddScale",
+                    )
                     Box(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .graphicsLayer {
+                                scaleX = addScale
+                                scaleY = addScale
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
@@ -186,7 +260,7 @@ fun DockBar(
                                 .size(dockIconSize)
                                 .clip(SquircleShape)
                                 .background(
-                                    if (isHoveredAdd) accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.12f),
+                                    if (isHoveredAdd) accent.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.12f),
                                 )
                                 .border(
                                     width = if (isHoveredAdd) 1.8.dp else 1.dp,

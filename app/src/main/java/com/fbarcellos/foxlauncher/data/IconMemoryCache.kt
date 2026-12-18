@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.fbarcellos.foxlauncher.data.model.AppInfo
 
 /**
  * Cache LRU compacto de ícones em memória com suporte a Icon Packs externos da Play Store.
@@ -87,14 +88,29 @@ class IconMemoryCache(
         }
     }
 
+    /**
+     * Pré-aquece os ícones mais visíveis (Home, Dock e topo da Gaveta) em background,
+     * evitando que apareçam letras cinzas ao abrir a gaveta ou voltar da limpeza de RAM.
+     */
+    suspend fun prewarm(apps: List<AppInfo>, packVersion: Int = 0) = withContext(Dispatchers.IO) {
+        for (app in apps) {
+            if (getCached(app.componentKey, packVersion) == null) {
+                loadIcon(
+                    componentKey = app.componentKey,
+                    packageName = app.packageName,
+                    activityName = app.activityName,
+                    packVersion = packVersion,
+                )
+            }
+        }
+    }
+
     @Suppress("DEPRECATION")
     fun onTrimMemory(level: Int) {
-        when {
-            level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE -> cache.evictAll()
-            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
-                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
-                cache.trimToSize(cache.size() / 2)
-            }
+        // Preserva os ícones da Home/Dock quando o usuário limpa memória do celular!
+        // Só reduz metade do cache sob pressão crítica extrema.
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+            cache.trimToSize(cache.size() / 2)
         }
     }
 

@@ -245,14 +245,32 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         installedIconPacksFlow.value = iconPackManager.getInstalledIconPacks()
         if (apps.isEmpty()) return
 
-        if (initializeDockIfNeeded) {
-            val layout = preferences.layoutFlow.first()
-            if (!layout.initialized) {
-                preferences.initializeDefaultDock(repository.suggestDefaultDock(apps))
-                return
+        val layout = preferences.layoutFlow.first()
+        if (initializeDockIfNeeded && !layout.initialized) {
+            preferences.initializeDefaultDock(repository.suggestDefaultDock(apps))
+        } else {
+            preferences.pruneUninstalledKeys(apps.map { it.componentKey }.toSet())
+        }
+
+        // Pré-aquece ícones da Home, Dock e primeiros apps da Gaveta em paralelo (0ms ao abrir)
+        val appsByKey = apps.associateBy { it.componentKey }
+        val priorityKeys = LinkedHashSet<String>(48)
+        layout.dockKeys.forEach { priorityKeys.add(it) }
+        layout.homeItems.forEach { item ->
+            when (item) {
+                is PlacedApp -> priorityKeys.add(item.componentKey)
+                is PlacedFolder -> item.appKeys.take(4).forEach { priorityKeys.add(it) }
+                else -> Unit
             }
         }
-        preferences.pruneUninstalledKeys(apps.map { it.componentKey }.toSet())
+        val priorityApps = buildList(48) {
+            priorityKeys.forEach { key -> appsByKey[key]?.let(::add) }
+            apps.take(28).forEach { app ->
+                if (priorityKeys.add(app.componentKey)) add(app)
+            }
+        }
+        val packVer = iconPackVersionFlow.value
+        viewModelScope.launch { iconCache.prewarm(priorityApps, packVer) }
     }
 
     private fun observeIconPackSelection() {

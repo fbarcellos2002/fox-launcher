@@ -7,13 +7,19 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -33,8 +39,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import java.io.File
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.fbarcellos.foxlauncher.data.LauncherPreferences
@@ -97,36 +105,55 @@ class MainActivity : ComponentActivity() {
     private var pendingExportFormat: NoteExportFormat? = null
 
     private var homeReturnSignal by mutableIntStateOf(0)
+    private var backgroundCleanupSignal by mutableIntStateOf(0)
     private var permissionRefreshTick by mutableIntStateOf(0)
+    private var awaitingExternalPicker = false
     private var pendingWallpaperPickTarget: WallpaperTarget = WallpaperTarget.HOME
-    private var lockWallpaperUri by mutableStateOf<Uri?>(null)
-    private var homeWallpaperUri by mutableStateOf<Uri?>(null)
-    private var lockWallpaperCrop by mutableStateOf(WallpaperCropSpec())
-    private var homeWallpaperCrop by mutableStateOf(WallpaperCropSpec())
+    private var lockWallpaperDraft by mutableStateOf<File?>(null)
+    private var homeWallpaperDraft by mutableStateOf<File?>(null)
+    private var draftRevision by mutableIntStateOf(0)
     private var savedWallpaperPreviewTick by mutableIntStateOf(0)
     private var isWallpaperBusy by mutableStateOf(false)
 
-    private val pickWallpaperImageLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        val uri = result.data?.data
-        if (result.resultCode == RESULT_OK && uri != null) {
-            when (pendingWallpaperPickTarget) {
-                WallpaperTarget.LOCK -> {
-                    lockWallpaperUri = uri
-                    lockWallpaperCrop = WallpaperCropSpec()
+    private fun handlePickedWallpaperUri(uri: Uri?) {
+        awaitingExternalPicker = false
+        if (uri == null) return
+        val target = pendingWallpaperPickTarget
+        lifecycleScope.launch {
+            isWallpaperBusy = true
+            val copiedFile = WallpaperHelper.copyUriToDraft(this@MainActivity, uri, target)
+            isWallpaperBusy = false
+            if (copiedFile != null) {
+                when (target) {
+                    WallpaperTarget.LOCK -> lockWallpaperDraft = copiedFile
+                    WallpaperTarget.HOME -> homeWallpaperDraft = copiedFile
                 }
-                WallpaperTarget.HOME -> {
-                    homeWallpaperUri = uri
-                    homeWallpaperCrop = WallpaperCropSpec()
-                }
+                draftRevision++
+            } else {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Não foi possível abrir esta imagem.",
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
         }
+    }
+
+    private val pickVisualMediaLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri -> handlePickedWallpaperUri(uri) }
+
+    private val pickWallpaperDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val uri = if (result.resultCode == RESULT_OK) result.data?.data else null
+        handlePickedWallpaperUri(uri)
     }
 
     private val createDocumentLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
+        awaitingExternalPicker = false
         val uri = result.data?.data
         val note = pendingExportNote
         val format = pendingExportFormat
@@ -154,6 +181,7 @@ class MainActivity : ComponentActivity() {
     private val bindWidgetLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
+        awaitingExternalPicker = false
         val widgetId = pendingWidgetId
         val provider = pendingWidgetProvider
         if (result.resultCode == RESULT_OK &&
@@ -169,6 +197,7 @@ class MainActivity : ComponentActivity() {
     private val requestDefaultHomeLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
+        awaitingExternalPicker = false
         permissionRefreshTick++
         if (SystemActions.isDefaultHomeLauncher(this)) {
             Toast.makeText(this, "Fox Launcher definido como padrão!", Toast.LENGTH_SHORT).show()
@@ -182,7 +211,7 @@ class MainActivity : ComponentActivity() {
 
         appWidgetManager = AppWidgetManager.getInstance(applicationContext)
         appWidgetHost = AppWidgetHost(applicationContext, APPWIDGET_HOST_ID)
-        WallpaperHelper.cleanupLegacyFiles(this)
+        WallpaperHelper.cleanupLegacyAndDrafts(this)
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -208,8 +237,11 @@ class MainActivity : ComponentActivity() {
             }
 
             var isDrawerOpen by remember { mutableStateOf(false) }
+            var suppressDrawerExitFlash by remember { mutableStateOf(false) }
             var isSettingsOpen by remember { mutableStateOf(false) }
             var isWallpaperStudioOpen by remember { mutableStateOf(false) }
+            var lockWallpaperCrop by remember { mutableStateOf(WallpaperCropSpec()) }
+            var homeWallpaperCrop by remember { mutableStateOf(WallpaperCropSpec()) }
             var openFolderTarget by remember { mutableStateOf<OpenFolderTarget?>(null) }
             var selectedAppAction by remember { mutableStateOf<SelectedAppAction?>(null) }
             var showHomeQuickMenu by remember { mutableStateOf(false) }
@@ -226,10 +258,21 @@ class MainActivity : ComponentActivity() {
             val isDefaultLauncher = remember(permissionRefreshTick) {
                 SystemActions.isDefaultHomeLauncher(this)
             }
-            val supportsWindowBlur = remember { supportsNativeWindowBlur() }
+
+            // Reseta o recorte quando uma nova foto é escolhida
+            LaunchedEffect(lockWallpaperDraft, draftRevision) {
+                lockWallpaperCrop = WallpaperCropSpec()
+            }
+            LaunchedEffect(homeWallpaperDraft, draftRevision) {
+                homeWallpaperCrop = WallpaperCropSpec()
+            }
 
             val availableUpdate = (uiState.updateState as? UpdateCheckResult.Available)?.release
-            val showDrawerVisibly = isDrawerOpen && !isSettingsOpen && !isWallpaperStudioOpen && !dragController.isDraggingFromDrawer
+            val showDrawerVisibly = isDrawerOpen &&
+                !isSettingsOpen &&
+                !isWallpaperStudioOpen &&
+                !dragController.isDraggingFromDrawer &&
+                !suppressDrawerExitFlash
             val hasOverlay = showDrawerVisibly || isSettingsOpen || isWallpaperStudioOpen || openFolderTarget != null
 
             // Fecha automaticamente a edição rápida de widget quando aberta ao segurar (e não pelo menu)
@@ -267,10 +310,28 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // Ao voltar de Recentes / Limpeza de memória do celular, garante retorno limpo à Tela Inicial
+            LaunchedEffect(backgroundCleanupSignal) {
+                if (backgroundCleanupSignal > 0) {
+                    dragController.cancel()
+                    suppressDrawerExitFlash = true
+                    isDrawerOpen = false
+                    openFolderTarget = null
+                    selectedAppAction = null
+                    showHomeQuickMenu = false
+                    showWidgetPicker = false
+                    editingWidgetStackId = null
+                    if (homePagerState.currentPage != mainPagerIndex) {
+                        homePagerState.scrollToPage(mainPagerIndex)
+                    }
+                }
+            }
+
             // Volta à página principal ao pressionar o botão Home do Android
             LaunchedEffect(homeReturnSignal) {
                 if (homeReturnSignal > 0) {
                     dragController.cancel()
+                    suppressDrawerExitFlash = false
                     isDrawerOpen = false
                     isSettingsOpen = false
                     isWallpaperStudioOpen = false
@@ -301,9 +362,13 @@ class MainActivity : ComponentActivity() {
                 val hoveredDockSlot = dragController.hoveredDockSlot(dockSlotCount)
                 val currentLogicalPage = (homePagerState.currentPage - mainPagerIndex)
                     .let { if (it == -1 && uiState.settings.leftPageMode == LeftPageMode.NOTES) 0 else it }
-                val payload = dragController.endDrag()
 
-                if (wasFromDrawer) isDrawerOpen = false
+                // Fecha a gaveta SEM piscar antes de limpar isDraggingFromDrawer!
+                if (wasFromDrawer) {
+                    suppressDrawerExitFlash = true
+                    isDrawerOpen = false
+                }
+                val payload = dragController.endDrag()
                 if (payload == null) return
 
                 when (payload) {
@@ -410,9 +475,17 @@ class MainActivity : ComponentActivity() {
                 themeMode = uiState.settings.themeMode,
                 colorSource = uiState.settings.colorSource,
             ) {
-                // Evita blur duplo em GPU (mantém 120Hz estáveis): só usa Modifier.blur se o aparelho não suportar window blur nativo
-                val homeBlurModifier = if (hasOverlay && uiState.settings.enableBlur && !supportsWindowBlur) {
-                    Modifier.blur(16.dp)
+                // Desfoque suave animado na Home (desfoca ícones/widgets sem peso quando 0.dp)
+                val animatedHomeBlur by animateDpAsState(
+                    targetValue = if (hasOverlay && uiState.settings.enableBlur) 12.dp else 0.dp,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                    label = "homeBlur",
+                )
+                val homeBlurModifier = if (animatedHomeBlur > 0.5.dp) {
+                    Modifier.blur(animatedHomeBlur)
                 } else {
                     Modifier
                 }
@@ -436,6 +509,7 @@ class MainActivity : ComponentActivity() {
                         interactable = !hasOverlay,
                         onOpenDrawer = {
                             editingWidgetStackId = null
+                            suppressDrawerExitFlash = false
                             isDrawerOpen = true
                         },
                         onExpandNotifications = { SystemActions.expandNotificationShade(this@MainActivity) },
@@ -481,12 +555,20 @@ class MainActivity : ComponentActivity() {
                         modifier = homeBlurModifier,
                     )
 
+                    val drawerSpring = spring<IntOffset>(
+                        dampingRatio = 0.90f,
+                        stiffness = 460f,
+                    )
                     AnimatedVisibility(
                         visible = isDrawerOpen && !isSettingsOpen && !isWallpaperStudioOpen,
-                        enter = slideInVertically(animationSpec = tween(160), initialOffsetY = { it / 5 }) +
-                            fadeIn(animationSpec = tween(150)),
-                        exit = slideOutVertically(animationSpec = tween(140), targetOffsetY = { it / 5 }) +
-                            fadeOut(animationSpec = tween(130)),
+                        enter = slideInVertically(animationSpec = drawerSpring, initialOffsetY = { it / 6 }) +
+                            fadeIn(animationSpec = tween(170)),
+                        exit = if (suppressDrawerExitFlash) {
+                            ExitTransition.None
+                        } else {
+                            slideOutVertically(animationSpec = drawerSpring, targetOffsetY = { it / 6 }) +
+                                fadeOut(animationSpec = tween(150))
+                        },
                     ) {
                         AppDrawerSheet(
                             entries = uiState.drawerEntries,
@@ -496,7 +578,7 @@ class MainActivity : ComponentActivity() {
                             iconPackVersion = uiState.iconPackVersion,
                             badgeCounts = uiState.badgeCounts,
                             hasUpdateAvailable = availableUpdate != null,
-                            isDraggingToHome = dragController.isDraggingFromDrawer,
+                            isDraggingToHome = dragController.isDraggingFromDrawer || suppressDrawerExitFlash,
                             onAppClick = { app ->
                                 isDrawerOpen = false
                                 SystemActions.launchApp(this@MainActivity, app)
@@ -595,12 +677,16 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    val sheetSpring = spring<IntOffset>(
+                        dampingRatio = 0.92f,
+                        stiffness = 480f,
+                    )
                     AnimatedVisibility(
                         visible = isSettingsOpen && !isWallpaperStudioOpen,
-                        enter = slideInVertically(animationSpec = tween(160), initialOffsetY = { it / 6 }) +
-                            fadeIn(animationSpec = tween(150)),
-                        exit = slideOutVertically(animationSpec = tween(140), targetOffsetY = { it / 6 }) +
-                            fadeOut(animationSpec = tween(130)),
+                        enter = slideInVertically(animationSpec = sheetSpring, initialOffsetY = { it / 7 }) +
+                            fadeIn(animationSpec = tween(170)),
+                        exit = slideOutVertically(animationSpec = sheetSpring, targetOffsetY = { it / 7 }) +
+                            fadeOut(animationSpec = tween(150)),
                     ) {
                         SettingsSheet(
                             settings = uiState.settings,
@@ -661,12 +747,15 @@ class MainActivity : ComponentActivity() {
 
                     AnimatedVisibility(
                         visible = isWallpaperStudioOpen,
-                        enter = slideInVertically(initialOffsetY = { it / 5 }) + fadeIn(),
-                        exit = slideOutVertically(targetOffsetY = { it / 5 }) + fadeOut(),
+                        enter = slideInVertically(animationSpec = sheetSpring, initialOffsetY = { it / 7 }) +
+                            fadeIn(animationSpec = tween(170)),
+                        exit = slideOutVertically(animationSpec = sheetSpring, targetOffsetY = { it / 7 }) +
+                            fadeOut(animationSpec = tween(150)),
                     ) {
                         WallpaperStudioSheet(
-                            lockImageUri = lockWallpaperUri,
-                            homeImageUri = homeWallpaperUri,
+                            lockDraftFile = lockWallpaperDraft,
+                            homeDraftFile = homeWallpaperDraft,
+                            draftRevision = draftRevision,
                             lockCrop = lockWallpaperCrop,
                             homeCrop = homeWallpaperCrop,
                             savedPreviewTick = savedWallpaperPreviewTick,
@@ -679,51 +768,61 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             onCopyImageToOther = { from ->
-                                when (from) {
-                                    WallpaperTarget.LOCK -> {
-                                        homeWallpaperUri = lockWallpaperUri
-                                        homeWallpaperCrop = lockWallpaperCrop
-                                    }
-                                    WallpaperTarget.HOME -> {
-                                        lockWallpaperUri = homeWallpaperUri
-                                        lockWallpaperCrop = homeWallpaperCrop
+                                lifecycleScope.launch {
+                                    isWallpaperBusy = true
+                                    val copied = WallpaperHelper.copyDraftToOther(this@MainActivity, from)
+                                    isWallpaperBusy = false
+                                    if (copied != null) {
+                                        when (from) {
+                                            WallpaperTarget.LOCK -> {
+                                                homeWallpaperDraft = copied
+                                                homeWallpaperCrop = lockWallpaperCrop
+                                            }
+                                            WallpaperTarget.HOME -> {
+                                                lockWallpaperDraft = copied
+                                                lockWallpaperCrop = homeWallpaperCrop
+                                            }
+                                        }
+                                        draftRevision++
                                     }
                                 }
                             },
                             onClearSelection = { target ->
+                                WallpaperHelper.clearDraft(this@MainActivity, target)
                                 when (target) {
                                     WallpaperTarget.LOCK -> {
-                                        lockWallpaperUri = null
+                                        lockWallpaperDraft = null
                                         lockWallpaperCrop = WallpaperCropSpec()
                                     }
                                     WallpaperTarget.HOME -> {
-                                        homeWallpaperUri = null
+                                        homeWallpaperDraft = null
                                         homeWallpaperCrop = WallpaperCropSpec()
                                     }
                                 }
+                                draftRevision++
                             },
                             onSaveChanges = {
-                                val lockUri = lockWallpaperUri
-                                val homeUri = homeWallpaperUri
+                                val lockFile = lockWallpaperDraft
+                                val homeFile = homeWallpaperDraft
                                 val lockSpec = lockWallpaperCrop
                                 val homeSpec = homeWallpaperCrop
-                                if (lockUri == null && homeUri == null) return@WallpaperStudioSheet
+                                if (lockFile == null && homeFile == null) return@WallpaperStudioSheet
                                 lifecycleScope.launch {
                                     isWallpaperBusy = true
                                     var lockOk = true
                                     var homeOk = true
-                                    if (lockUri != null) {
-                                        lockOk = WallpaperHelper.applyWallpaper(
+                                    if (lockFile != null) {
+                                        lockOk = WallpaperHelper.applyWallpaperFromFile(
                                             this@MainActivity,
-                                            lockUri,
+                                            lockFile,
                                             WallpaperTarget.LOCK,
                                             lockSpec,
                                         )
                                     }
-                                    if (homeUri != null) {
-                                        homeOk = WallpaperHelper.applyWallpaper(
+                                    if (homeFile != null) {
+                                        homeOk = WallpaperHelper.applyWallpaperFromFile(
                                             this@MainActivity,
-                                            homeUri,
+                                            homeFile,
                                             WallpaperTarget.HOME,
                                             homeSpec,
                                         )
@@ -731,13 +830,16 @@ class MainActivity : ComponentActivity() {
                                     isWallpaperBusy = false
                                     savedWallpaperPreviewTick++
                                     if (lockOk && homeOk) {
-                                        lockWallpaperUri = null
-                                        homeWallpaperUri = null
+                                        WallpaperHelper.clearDraft(this@MainActivity, WallpaperTarget.LOCK)
+                                        WallpaperHelper.clearDraft(this@MainActivity, WallpaperTarget.HOME)
+                                        lockWallpaperDraft = null
+                                        homeWallpaperDraft = null
                                         lockWallpaperCrop = WallpaperCropSpec()
                                         homeWallpaperCrop = WallpaperCropSpec()
+                                        draftRevision++
                                         val msg = when {
-                                            lockUri != null && homeUri != null -> "Bloqueio e Tela Inicial atualizados!"
-                                            lockUri != null -> "Tela de Bloqueio atualizada!"
+                                            lockFile != null && homeFile != null -> "Bloqueio e Tela Inicial atualizados!"
+                                            lockFile != null -> "Tela de Bloqueio atualizada!"
                                             else -> "Tela Inicial atualizada!"
                                         }
                                         Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
@@ -892,6 +994,11 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         runCatching { appWidgetHost.stopListening() }
+        // Ao sair para outro app ou para a tela de Recentes/Limpeza de memória,
+        // limpa overlays transitórios (exceto quando estamos aguardando um seletor interno).
+        if (!awaitingExternalPicker) {
+            backgroundCleanupSignal++
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -909,6 +1016,7 @@ class MainActivity : ComponentActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_CONFIGURE_WIDGET) {
+            awaitingExternalPicker = false
             val widgetId = pendingWidgetId
             val provider = pendingWidgetProvider
             if (resultCode == RESULT_OK &&
@@ -924,24 +1032,35 @@ class MainActivity : ComponentActivity() {
 
     private fun launchImageWallpaperPicker(target: WallpaperTarget) {
         pendingWallpaperPickTarget = target
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "image/*"
-        }
-        runCatching { pickWallpaperImageLauncher.launch(intent) }.onFailure {
-            Toast.makeText(this, "Nenhum seletor de imagens disponível.", Toast.LENGTH_SHORT).show()
+        awaitingExternalPicker = true
+        val launchedPhotoPicker = runCatching {
+            pickVisualMediaLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+        }.isSuccess
+        if (!launchedPhotoPicker) {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+            }
+            runCatching { pickWallpaperDocumentLauncher.launch(intent) }.onFailure {
+                awaitingExternalPicker = false
+                Toast.makeText(this, "Nenhum seletor de imagens disponível.", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
     private fun startNoteExport(note: QuickNote, format: NoteExportFormat) {
         pendingExportNote = note
         pendingExportFormat = format
+        awaitingExternalPicker = true
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = format.mimeType
             putExtra(Intent.EXTRA_TITLE, NoteDocumentExporter.suggestedFileName(note, format))
         }
         runCatching { createDocumentLauncher.launch(intent) }.onFailure {
+            awaitingExternalPicker = false
             pendingExportNote = null
             pendingExportFormat = null
             Toast.makeText(this, "Nenhum seletor de arquivos disponível.", Toast.LENGTH_SHORT).show()
@@ -957,8 +1076,12 @@ class MainActivity : ComponentActivity() {
     private fun promptSetDefaultLauncher() {
         val roleIntent = SystemActions.createRequestDefaultHomeIntent(this)
         if (roleIntent != null) {
+            awaitingExternalPicker = true
             runCatching { requestDefaultHomeLauncher.launch(roleIntent) }
-                .onFailure { SystemActions.openHomeSettings(this) }
+                .onFailure {
+                    awaitingExternalPicker = false
+                    SystemActions.openHomeSettings(this)
+                }
         } else {
             SystemActions.openHomeSettings(this)
         }
@@ -986,7 +1109,9 @@ class MainActivity : ComponentActivity() {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider.provider)
             }
+            awaitingExternalPicker = true
             runCatching { bindWidgetLauncher.launch(bindIntent) }.onFailure {
+                awaitingExternalPicker = false
                 cancelPendingWidget()
                 Toast.makeText(this, "Não foi possível vincular este widget.", Toast.LENGTH_SHORT).show()
             }
@@ -995,11 +1120,15 @@ class MainActivity : ComponentActivity() {
 
     private fun configureOrFinishWidget(widgetId: Int, provider: AppWidgetProviderInfo) {
         if (provider.configure != null) {
+            awaitingExternalPicker = true
             runCatching {
                 appWidgetHost.startAppWidgetConfigureActivityForResult(
                     this, widgetId, 0, REQUEST_CONFIGURE_WIDGET, null,
                 )
-            }.onFailure { finalizeWidget(widgetId, provider) }
+            }.onFailure {
+                awaitingExternalPicker = false
+                finalizeWidget(widgetId, provider)
+            }
         } else {
             finalizeWidget(widgetId, provider)
         }
@@ -1063,16 +1192,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun supportsNativeWindowBlur(): Boolean {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            runCatching { windowManager.isCrossWindowBlurEnabled }.getOrDefault(false)
-    }
-
     private fun applyWindowBackgroundBlur(enabled: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching {
                 val canBlur = windowManager.isCrossWindowBlurEnabled
-                window.setBackgroundBlurRadius(if (enabled && canBlur) 40 else 0)
+                if (enabled && canBlur) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    window.attributes = window.attributes.apply { blurBehindRadius = 36 }
+                    window.setBackgroundBlurRadius(36)
+                } else {
+                    window.attributes = window.attributes.apply { blurBehindRadius = 0 }
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    window.setBackgroundBlurRadius(0)
+                }
             }
         }
     }

@@ -372,7 +372,7 @@ fun SettingsSheet(
                 Spacer(modifier = Modifier.height(10.dp))
                 SectionSubLabel("Colunas da grade")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(4, 5).forEach { cols ->
+                    listOf(4, 5, 6).forEach { cols ->
                         FilterChip(
                             selected = settings.gridColumns == cols,
                             onClick = { onGridColumnsChange(cols) },
@@ -384,7 +384,7 @@ fun SettingsSheet(
                 Spacer(modifier = Modifier.height(10.dp))
                 SectionSubLabel("Linhas na Tela Inicial")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(4, 5, 6).forEach { rows ->
+                    listOf(4, 5, 6, 7).forEach { rows ->
                         FilterChip(
                             selected = settings.homeRows == rows,
                             onClick = { onHomeRowsChange(rows) },
@@ -397,7 +397,7 @@ fun SettingsSheet(
                     Spacer(modifier = Modifier.height(10.dp))
                     SectionSubLabel("Linhas por página na gaveta horizontal")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(4, 5, 6).forEach { rows ->
+                        listOf(4, 5, 6, 7).forEach { rows ->
                             FilterChip(
                                 selected = settings.drawerRows == rows,
                                 onClick = { onDrawerRowsChange(rows) },

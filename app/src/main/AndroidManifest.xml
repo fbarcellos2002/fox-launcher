@@ -50,6 +50,7 @@
             android:launchMode="singleTask"
             android:resizeableActivity="true"
             android:stateNotNeeded="true"
+            android:taskAffinity=""
             android:windowSoftInputMode="adjustResize">
 
             <!-- Filtro dedicado para qualificação oficial como App de Início (ROLE_HOME) -->

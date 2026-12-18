@@ -1,6 +1,8 @@
 package com.fbarcellos.foxlauncher.ui.drawer
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -28,6 +30,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,7 +52,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -184,6 +186,7 @@ fun AppDrawerSheet(
     var pullDownOffsetPx by remember { mutableFloatStateOf(0f) }
     val animatedPullOffset by animateFloatAsState(
         targetValue = pullDownOffsetPx,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
         label = "drawerPullDown",
     )
     val blockDrawerGestures by rememberUpdatedState(isDraggingToHome || isHoldingTile)
@@ -280,7 +283,7 @@ fun AppDrawerSheet(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .alpha(if (isDraggingToHome) 0f else 1f)
+            .graphicsLayer { alpha = if (isDraggingToHome) 0f else 1f }
             .clickable(
                 enabled = !isDraggingToHome,
                 interactionSource = remember { MutableInteractionSource() },
@@ -368,9 +371,9 @@ fun AppDrawerSheet(
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(effectiveGridColumns),
                             userScrollEnabled = !isHoldingTile && !isDraggingToHome,
-                            contentPadding = PaddingValues(top = 6.dp, bottom = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            contentPadding = PaddingValues(top = 6.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             items(searchFilteredApps, key = { it.componentKey }) { app ->
@@ -412,9 +415,9 @@ fun AppDrawerSheet(
                             state = gridState,
                             columns = GridCells.Fixed(effectiveGridColumns),
                             userScrollEnabled = !isHoldingTile && !isDraggingToHome,
-                            contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            contentPadding = PaddingValues(top = 4.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight(),
@@ -488,10 +491,20 @@ fun AppDrawerSheet(
                     val pages = remember(entries, pageSize) { entries.chunked(pageSize) }
                     val pagerState = rememberPagerState(pageCount = { pages.size.coerceAtLeast(1) })
 
+                    val drawerPagerFling = PagerDefaults.flingBehavior(
+                        state = pagerState,
+                        snapAnimationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = 380f,
+                        ),
+                    )
+
                     Column(modifier = Modifier.fillMaxSize()) {
                         HorizontalPager(
                             state = pagerState,
+                            flingBehavior = drawerPagerFling,
                             userScrollEnabled = !isHoldingTile && !isDraggingToHome,
+                            beyondViewportPageCount = 1,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f),
@@ -499,9 +512,9 @@ fun AppDrawerSheet(
                             val pageEntries = pages.getOrElse(pageIndex) { emptyList() }
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(effectiveGridColumns),
-                                contentPadding = PaddingValues(top = 4.dp, bottom = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 userScrollEnabled = false,
                                 modifier = Modifier.fillMaxSize(),
                             ) {

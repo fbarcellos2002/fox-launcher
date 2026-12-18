@@ -92,7 +92,7 @@ class LauncherPreferences(context: Context) {
             badgeStyle = prefs.enumValue(Keys.BADGE_STYLE, BadgeStyle.COUNT),
             gridColumns = prefs.gridCols(),
             homeRows = prefs.homeRows(),
-            drawerRows = (prefs[Keys.DRAWER_ROWS] ?: 5).coerceIn(4, 6),
+            drawerRows = (prefs[Keys.DRAWER_ROWS] ?: 5).coerceIn(4, 7),
             enableBlur = prefs[Keys.ENABLE_BLUR] ?: true,
             showAppLabelsOnHome = prefs[Keys.SHOW_HOME_LABELS] ?: true,
             leftPageMode = prefs.enumValue(Keys.LEFT_PAGE_MODE, LeftPageMode.NOTES),
@@ -183,9 +183,9 @@ class LauncherPreferences(context: Context) {
     suspend fun setIconPackPackage(packPkg: String) = editKey(Keys.ICON_PACK_PACKAGE, packPkg)
     suspend fun setIconScalePercent(percent: Int) = editKey(Keys.ICON_SCALE_PERCENT, percent.coerceIn(65, 115))
     suspend fun setBadgeStyle(style: BadgeStyle) = editKey(Keys.BADGE_STYLE, style.name)
-    suspend fun setGridColumns(columns: Int) = editKey(Keys.GRID_COLUMNS, columns.coerceIn(4, 5))
-    suspend fun setHomeRows(rows: Int) = editKey(Keys.HOME_ROWS, rows.coerceIn(4, 6))
-    suspend fun setDrawerRows(rows: Int) = editKey(Keys.DRAWER_ROWS, rows.coerceIn(4, 6))
+    suspend fun setGridColumns(columns: Int) = editKey(Keys.GRID_COLUMNS, columns.coerceIn(4, 6))
+    suspend fun setHomeRows(rows: Int) = editKey(Keys.HOME_ROWS, rows.coerceIn(4, 7))
+    suspend fun setDrawerRows(rows: Int) = editKey(Keys.DRAWER_ROWS, rows.coerceIn(4, 7))
     suspend fun setEnableBlur(enable: Boolean) = editKey(Keys.ENABLE_BLUR, enable)
     suspend fun setShowAppLabelsOnHome(show: Boolean) = editKey(Keys.SHOW_HOME_LABELS, show)
     suspend fun setLeftPageMode(mode: LeftPageMode) = editKey(Keys.LEFT_PAGE_MODE, mode.name)
@@ -828,8 +828,8 @@ class LauncherPreferences(context: Context) {
         }
     }
 
-    private fun Preferences.gridCols(): Int = (this[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
-    private fun Preferences.homeRows(): Int = (this[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
+    private fun Preferences.gridCols(): Int = (this[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 6)
+    private fun Preferences.homeRows(): Int = (this[Keys.HOME_ROWS] ?: 5).coerceIn(4, 7)
 
     private inline fun <reified E : Enum<E>> Preferences.enumValue(
         key: Preferences.Key<String>,

@@ -4,6 +4,7 @@ import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Rect
 import android.media.ExifInterface
@@ -14,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 enum class WallpaperTarget {
@@ -30,15 +32,17 @@ data class WallpaperCropSpec(
 
 /**
  * Gerenciador próprio de papel de parede do Fox Launcher:
- * - Recorte matemático exato (compartilhado entre preview e salvamento) com suporte a zoom e posição.
- * - Aplica direto na Tela de Bloqueio e/ou Tela Inicial sem abrir lojas de fabricantes.
- * - Mantém miniaturas compactas (~30 KB) para exibir o preview lado a lado do que já está aplicado.
+ * - Copia a foto escolhida 1 única vez para rascunho local (evita revogação de URI em galerias MIUI/HyperOS).
+ * - Decodifica via ImageDecoder nativo (suporta JPEG, PNG, WebP, HEIC/HEIF e rotação EXIF automática).
+ * - Recorte matemático exato compartilhado entre preview lado a lado e aplicação no WallpaperManager.
  */
 object WallpaperHelper {
 
     private const val WALLPAPER_DIR = "wallpaper"
     private const val PREVIEW_LOCK_FILE = "preview_lock.jpg"
     private const val PREVIEW_HOME_FILE = "preview_home.jpg"
+    private const val DRAFT_LOCK_FILE = "draft_lock.img"
+    private const val DRAFT_HOME_FILE = "draft_home.img"
     private const val LEGACY_VIDEO_FILE = "live_wallpaper.mp4"
 
     fun getScreenAspectRatio(context: Context): Float {
@@ -46,15 +50,66 @@ object WallpaperHelper {
         return (w.toFloat() / h.toFloat()).coerceIn(0.35f, 0.75f)
     }
 
-    fun cleanupLegacyFiles(context: Context) {
-        val dir = File(context.applicationContext.filesDir, WALLPAPER_DIR)
-        val legacy = File(dir, LEGACY_VIDEO_FILE)
-        if (legacy.exists()) runCatching { legacy.delete() }
+    fun cleanupLegacyAndDrafts(context: Context) {
+        val dir = wallpaperDir(context)
+        listOf(LEGACY_VIDEO_FILE, DRAFT_LOCK_FILE, DRAFT_HOME_FILE).forEach { name ->
+            val file = File(dir, name)
+            if (file.exists()) runCatching { file.delete() }
+        }
+    }
+
+    fun draftFile(context: Context, target: WallpaperTarget): File {
+        val name = if (target == WallpaperTarget.LOCK) DRAFT_LOCK_FILE else DRAFT_HOME_FILE
+        return File(wallpaperDir(context), name)
+    }
+
+    fun clearDraft(context: Context, target: WallpaperTarget) {
+        val f = draftFile(context, target)
+        if (f.exists()) runCatching { f.delete() }
+    }
+
+    suspend fun copyUriToDraft(
+        context: Context,
+        uri: Uri,
+        target: WallpaperTarget,
+    ): File? = withContext(Dispatchers.IO) {
+        runCatching {
+            val dest = draftFile(context, target)
+            val tmp = File(dest.parentFile, "${dest.name}.tmp")
+            val copiedBytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                tmp.outputStream().use { output -> input.copyTo(output, bufferSize = 64 * 1024) }
+            } ?: 0L
+
+            if (copiedBytes <= 0L || !tmp.exists()) {
+                tmp.delete()
+                return@withContext null
+            }
+            if (dest.exists()) dest.delete()
+            if (!tmp.renameTo(dest)) {
+                tmp.copyTo(dest, overwrite = true)
+                tmp.delete()
+            }
+            dest
+        }.getOrNull()
+    }
+
+    suspend fun copyDraftToOther(
+        context: Context,
+        from: WallpaperTarget,
+    ): File? = withContext(Dispatchers.IO) {
+        runCatching {
+            val src = draftFile(context, from)
+            if (!src.exists() || src.length() == 0L) return@withContext null
+            val to = if (from == WallpaperTarget.LOCK) WallpaperTarget.HOME else WallpaperTarget.LOCK
+            val dest = draftFile(context, to)
+            src.copyTo(dest, overwrite = true)
+            dest
+        }.getOrNull()
     }
 
     /**
      * Calcula o retângulo exato de recorte dentro do bitmap original, garantindo que o
-     * preview lado a lado seja fiel ao papel de parede aplicado.
+     * preview lado a lado seja 100% fiel ao papel de parede aplicado.
      */
     fun computeCropRect(
         srcW: Int,
@@ -92,25 +147,31 @@ object WallpaperHelper {
         return Rect(left, top, right, bottom)
     }
 
-    suspend fun loadPreviewBitmap(context: Context, uri: Uri, maxSidePx: Int = 720): Bitmap? =
+    suspend fun loadDraftPreview(file: File, maxSidePx: Int = 800): Bitmap? =
         withContext(Dispatchers.IO) {
-            decodeSampledRotatedBitmap(context, uri, maxSidePx, maxSidePx, preferRgb565 = true)
+            if (!file.exists() || file.length() == 0L) return@withContext null
+            decodeSoftwareBitmapFromFile(file, maxSidePx, maxSidePx)
         }
 
     suspend fun loadSavedPreview(context: Context, target: WallpaperTarget): Bitmap? =
         withContext(Dispatchers.IO) {
             val file = previewFile(context, target)
             if (!file.exists() || file.length() == 0L) return@withContext null
-            val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
-            runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.getOrNull()
+            runCatching {
+                BitmapFactory.decodeFile(
+                    file.absolutePath,
+                    BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 },
+                )
+            }.getOrNull()
         }
 
-    suspend fun applyWallpaper(
+    suspend fun applyWallpaperFromFile(
         context: Context,
-        uri: Uri,
+        file: File,
         target: WallpaperTarget,
         crop: WallpaperCropSpec,
     ): Boolean = withContext(Dispatchers.IO) {
+        if (!file.exists() || file.length() == 0L) return@withContext false
         var decoded: Bitmap? = null
         var cropped: Bitmap? = null
         var scaled: Bitmap? = null
@@ -118,11 +179,10 @@ object WallpaperHelper {
             val (screenW, screenH) = getScreenDimensions(context)
             val aspect = screenW.toFloat() / screenH.toFloat()
 
-            // Decodifica com margem de resolução para manter nitidez mesmo com zoom de até 3x
             val decodeMaxW = (screenW * crop.scale.coerceIn(1f, 2f)).roundToInt().coerceAtMost(2400)
             val decodeMaxH = (screenH * crop.scale.coerceIn(1f, 2f)).roundToInt().coerceAtMost(3840)
 
-            decoded = decodeSampledRotatedBitmap(context, uri, decodeMaxW, decodeMaxH)
+            decoded = decodeSoftwareBitmapFromFile(file, decodeMaxW, decodeMaxH)
                 ?: return@withContext false
 
             val rect = computeCropRect(decoded.width, decoded.height, aspect, crop)
@@ -151,22 +211,90 @@ object WallpaperHelper {
         }
     }
 
+    private fun decodeSoftwareBitmapFromFile(
+        file: File,
+        maxWidth: Int,
+        maxHeight: Int,
+    ): Bitmap? {
+        // 1) ImageDecoder nativo (Android 12+): suporta JPEG, PNG, WebP, HEIC/HEIF e EXIF automático!
+        val viaDecoder = runCatching {
+            val source = ImageDecoder.createSource(file)
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.isMutableRequired = false
+                val srcW = info.size.width.coerceAtLeast(1)
+                val srcH = info.size.height.coerceAtLeast(1)
+                val scale = max(srcW.toFloat() / maxWidth, srcH.toFloat() / maxHeight)
+                if (scale > 1f) {
+                    val dstW = (srcW / scale).roundToInt().coerceAtLeast(1)
+                    val dstH = (srcH / scale).roundToInt().coerceAtLeast(1)
+                    decoder.setTargetSize(dstW, dstH)
+                }
+            }
+        }.getOrNull()
+
+        if (viaDecoder != null) return viaDecoder
+
+        // 2) Fallback seguro via BitmapFactory + ExifInterface
+        return runCatching {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, boundsOpts)
+            val srcW = boundsOpts.outWidth
+            val srcH = boundsOpts.outHeight
+            if (srcW <= 0 || srcH <= 0) return@runCatching null
+
+            var sample = 1
+            while ((srcW / (sample * 2)) >= maxWidth && (srcH / (sample * 2)) >= maxHeight) {
+                sample *= 2
+            }
+            val raw = BitmapFactory.decodeFile(
+                file.absolutePath,
+                BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                },
+            ) ?: return@runCatching null
+
+            val rotation = readExifRotation(file)
+            if (rotation == 0) return@runCatching raw
+            val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+            val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+            if (rotated !== raw) raw.recycle()
+            rotated
+        }.getOrNull()
+    }
+
+    private fun readExifRotation(file: File): Int {
+        return runCatching {
+            val exif = ExifInterface(file.absolutePath)
+            when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                else -> 0
+            }
+        }.getOrDefault(0)
+    }
+
+    private fun wallpaperDir(context: Context): File {
+        val dir = File(context.applicationContext.filesDir, WALLPAPER_DIR)
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
     private fun getScreenDimensions(context: Context): Pair<Int, Int> {
         val wm = context.getSystemService(WindowManager::class.java)
         val bounds = wm?.currentWindowMetrics?.bounds
         val rawW = bounds?.width() ?: 1080
         val rawH = bounds?.height() ?: 2400
-        // Sempre usa a proporção vertical nativa do aparelho para manter fidelidade mesmo se aberto em paisagem
         val portraitW = minOf(rawW, rawH).coerceIn(480, 2160)
         val portraitH = maxOf(rawW, rawH).coerceIn(800, 3840)
         return portraitW to portraitH
     }
 
     private fun previewFile(context: Context, target: WallpaperTarget): File {
-        val dir = File(context.applicationContext.filesDir, WALLPAPER_DIR)
-        if (!dir.exists()) dir.mkdirs()
         val name = if (target == WallpaperTarget.LOCK) PREVIEW_LOCK_FILE else PREVIEW_HOME_FILE
-        return File(dir, name)
+        return File(wallpaperDir(context), name)
     }
 
     private fun saveCompactPreview(context: Context, target: WallpaperTarget, source: Bitmap) {
@@ -178,63 +306,11 @@ object WallpaperHelper {
             val thumb = Bitmap.createScaledBitmap(source, thumbW, thumbH, true)
             try {
                 FileOutputStream(previewFile(context, target)).use { out ->
-                    thumb.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                    thumb.compress(Bitmap.CompressFormat.JPEG, 84, out)
                 }
             } finally {
                 if (thumb !== source) thumb.recycle()
             }
         }
-    }
-
-    private fun decodeSampledRotatedBitmap(
-        context: Context,
-        uri: Uri,
-        reqWidth: Int,
-        reqHeight: Int,
-        preferRgb565: Boolean = false,
-    ): Bitmap? {
-        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, boundsOpts)
-        } ?: return null
-
-        val srcW = boundsOpts.outWidth
-        val srcH = boundsOpts.outHeight
-        if (srcW <= 0 || srcH <= 0) return null
-
-        var sampleSize = 1
-        while ((srcW / (sampleSize * 2)) >= reqWidth && (srcH / (sampleSize * 2)) >= reqHeight) {
-            sampleSize *= 2
-        }
-
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
-        }
-        val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)
-        } ?: return null
-
-        val rotationDegrees = readExifRotation(context, uri)
-        if (rotationDegrees == 0) return raw
-
-        val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
-        val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
-        if (rotated !== raw) raw.recycle()
-        return rotated
-    }
-
-    private fun readExifRotation(context: Context, uri: Uri): Int {
-        return runCatching {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                val exif = ExifInterface(stream)
-                when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                    ExifInterface.ORIENTATION_ROTATE_90 -> 90
-                    ExifInterface.ORIENTATION_ROTATE_180 -> 180
-                    ExifInterface.ORIENTATION_ROTATE_270 -> 270
-                    else -> 0
-                }
-            } ?: 0
-        }.getOrDefault(0)
     }
 }

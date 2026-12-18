@@ -1,7 +1,6 @@
 package com.fbarcellos.foxlauncher.ui.wallpaper
 
 import android.graphics.Bitmap
-import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -74,6 +73,7 @@ import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.wallpaper.WallpaperCropSpec
 import com.fbarcellos.foxlauncher.wallpaper.WallpaperHelper
 import com.fbarcellos.foxlauncher.wallpaper.WallpaperTarget
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -87,8 +87,9 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun WallpaperStudioSheet(
-    lockImageUri: Uri?,
-    homeImageUri: Uri?,
+    lockDraftFile: File?,
+    homeDraftFile: File?,
+    draftRevision: Int,
     lockCrop: WallpaperCropSpec,
     homeCrop: WallpaperCropSpec,
     savedPreviewTick: Int,
@@ -115,31 +116,38 @@ fun WallpaperStudioSheet(
     var focusedTarget by remember { mutableStateOf(WallpaperTarget.LOCK) }
     var showMockupGuides by remember { mutableStateOf(true) }
 
-    // Foca automaticamente no lado que acabou de receber uma foto
-    LaunchedEffect(lockImageUri) {
-        if (lockImageUri != null) focusedTarget = WallpaperTarget.LOCK
+    LaunchedEffect(lockDraftFile, draftRevision) {
+        if (lockDraftFile != null) focusedTarget = WallpaperTarget.LOCK
     }
-    LaunchedEffect(homeImageUri) {
-        if (homeImageUri != null) focusedTarget = WallpaperTarget.HOME
+    LaunchedEffect(homeDraftFile, draftRevision) {
+        if (homeDraftFile != null) focusedTarget = WallpaperTarget.HOME
     }
 
-    var lockSelectedBmp by remember(lockImageUri) { mutableStateOf<Bitmap?>(null) }
-    var homeSelectedBmp by remember(homeImageUri) { mutableStateOf<Bitmap?>(null) }
+    var lockSelectedBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var homeSelectedBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var isLoadingLock by remember { mutableStateOf(false) }
+    var isLoadingHome by remember { mutableStateOf(false) }
     var lockSavedBmp by remember(savedPreviewTick) { mutableStateOf<Bitmap?>(null) }
     var homeSavedBmp by remember(savedPreviewTick) { mutableStateOf<Bitmap?>(null) }
 
-    LaunchedEffect(lockImageUri) {
-        lockSelectedBmp = if (lockImageUri != null) {
-            WallpaperHelper.loadPreviewBitmap(context, lockImageUri)
+    LaunchedEffect(lockDraftFile, draftRevision) {
+        if (lockDraftFile != null) {
+            isLoadingLock = true
+            lockSelectedBmp = WallpaperHelper.loadDraftPreview(lockDraftFile)
+            isLoadingLock = false
         } else {
-            null
+            lockSelectedBmp = null
+            isLoadingLock = false
         }
     }
-    LaunchedEffect(homeImageUri) {
-        homeSelectedBmp = if (homeImageUri != null) {
-            WallpaperHelper.loadPreviewBitmap(context, homeImageUri)
+    LaunchedEffect(homeDraftFile, draftRevision) {
+        if (homeDraftFile != null) {
+            isLoadingHome = true
+            homeSelectedBmp = WallpaperHelper.loadDraftPreview(homeDraftFile)
+            isLoadingHome = false
         } else {
-            null
+            homeSelectedBmp = null
+            isLoadingHome = false
         }
     }
     LaunchedEffect(savedPreviewTick) {
@@ -154,8 +162,8 @@ fun WallpaperStudioSheet(
         (homeSelectedBmp ?: homeSavedBmp)?.asImageBitmap()
     }
 
-    val hasPendingLock = lockImageUri != null
-    val hasPendingHome = homeImageUri != null
+    val hasPendingLock = lockDraftFile != null && lockSelectedBmp != null
+    val hasPendingHome = homeDraftFile != null && homeSelectedBmp != null
     val hasAnyPending = hasPendingLock || hasPendingHome
 
     val focusedHasEditablePhoto = if (focusedTarget == WallpaperTarget.LOCK) hasPendingLock else hasPendingHome
@@ -226,6 +234,7 @@ fun WallpaperStudioSheet(
                         else -> null
                     },
                     imageBitmap = lockDisplayImg,
+                    isLoading = isLoadingLock,
                     crop = if (hasPendingLock) lockCrop else WallpaperCropSpec(),
                     editable = hasPendingLock,
                     isFocused = focusedTarget == WallpaperTarget.LOCK,
@@ -255,6 +264,7 @@ fun WallpaperStudioSheet(
                         else -> null
                     },
                     imageBitmap = homeDisplayImg,
+                    isLoading = isLoadingHome,
                     crop = if (hasPendingHome) homeCrop else WallpaperCropSpec(),
                     editable = hasPendingHome,
                     isFocused = focusedTarget == WallpaperTarget.HOME,
@@ -503,6 +513,7 @@ private fun WallpaperPhonePreviewCard(
     title: String,
     badgeText: String?,
     imageBitmap: ImageBitmap?,
+    isLoading: Boolean,
     crop: WallpaperCropSpec,
     editable: Boolean,
     isFocused: Boolean,
@@ -633,7 +644,13 @@ private fun WallpaperPhonePreviewCard(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            if (imageBitmap != null) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(28.dp),
+                    strokeWidth = 2.5.dp,
+                    color = accent,
+                )
+            } else if (imageBitmap != null) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val dstW = size.width.roundToInt().coerceAtLeast(1)
                     val dstH = size.height.roundToInt().coerceAtLeast(1)
