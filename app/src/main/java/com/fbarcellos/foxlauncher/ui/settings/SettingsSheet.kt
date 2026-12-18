@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -35,6 +36,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -58,6 +60,7 @@ import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
 import com.fbarcellos.foxlauncher.data.IconPackInfo
 import com.fbarcellos.foxlauncher.data.UpdateChecker
+import com.fbarcellos.foxlauncher.data.UpdateDownloader
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 import com.fbarcellos.foxlauncher.data.model.BadgeStyle
 import com.fbarcellos.foxlauncher.data.model.ColorSource
@@ -69,6 +72,7 @@ import com.fbarcellos.foxlauncher.data.model.ReleaseInfo
 import com.fbarcellos.foxlauncher.data.model.SearchBarPosition
 import com.fbarcellos.foxlauncher.data.model.ThemeMode
 import com.fbarcellos.foxlauncher.data.model.UpdateCheckResult
+import com.fbarcellos.foxlauncher.data.model.UpdateDownloadState
 import com.fbarcellos.foxlauncher.ui.components.SquircleAppIcon
 import kotlin.math.roundToInt
 
@@ -80,6 +84,7 @@ fun SettingsSheet(
     installedIconPacks: List<IconPackInfo>,
     iconPackVersion: Int,
     updateState: UpdateCheckResult,
+    updateDownloadState: UpdateDownloadState,
     iconCache: IconMemoryCache,
     isNotificationAccessGranted: Boolean,
     isDefaultLauncher: Boolean,
@@ -101,7 +106,10 @@ fun SettingsSheet(
     onAutoCheckUpdatesChange: (Boolean) -> Unit,
     onUnhideApp: (AppInfo) -> Unit,
     onCheckUpdatesNow: () -> Unit,
-    onDownloadUpdate: (String) -> Unit,
+    onStartUpdateDownload: (ReleaseInfo) -> Unit,
+    onInstallDownloadedUpdate: (String) -> Unit,
+    onCancelUpdateDownload: () -> Unit,
+    onOpenReleasePage: (String) -> Unit,
     onOpenWidgetPicker: () -> Unit,
     onToggleWidgetEditMode: () -> Unit,
     onAddHomePage: () -> Unit,
@@ -214,40 +222,125 @@ fun SettingsSheet(
             SettingsCard(title = "Atualizações") {
                 when (updateState) {
                     is UpdateCheckResult.Available -> {
+                        val release = updateState.release
+                        val readyDownload = (updateDownloadState as? UpdateDownloadState.ReadyToInstall)
+                            ?.takeIf { it.tagName == release.tagName }
+
                         Text(
-                            text = "Nova versão ${updateState.release.tagName} disponível!",
+                            text = "Nova versão ${release.tagName} disponível!",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                        if (updateState.release.releaseNotes.isNotBlank()) {
+                        if (release.releaseNotes.isNotBlank()) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = updateState.release.releaseNotes,
+                                text = release.releaseNotes,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 4,
                             )
                         }
                         Spacer(modifier = Modifier.height(10.dp))
-                        Button(
-                            onClick = {
-                                onDownloadUpdate(
-                                    updateState.release.apkDownloadUrl ?: updateState.release.htmlUrl,
-                                )
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_update),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Baixar APK ${updateState.release.tagName}")
+
+                        when {
+                            updateDownloadState is UpdateDownloadState.Downloading -> {
+                                if (updateDownloadState.totalBytes > 0L) {
+                                    LinearProgressIndicator(
+                                        progress = { (updateDownloadState.percent / 100f).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Baixando ${release.tagName}... ${updateDownloadState.percent}% (${UpdateDownloader.formatBytes(updateDownloadState.downloadedBytes)} / ${UpdateDownloader.formatBytes(updateDownloadState.totalBytes)})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Baixando ${release.tagName}... ${UpdateDownloader.formatBytes(updateDownloadState.downloadedBytes)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = onCancelUpdateDownload,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Cancelar download")
+                                }
+                            }
+
+                            readyDownload != null -> {
+                                Button(
+                                    onClick = { onInstallDownloadedUpdate(readyDownload.apkFilePath) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_update),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Instalar ${release.tagName}")
+                                }
+                            }
+
+                            else -> {
+                                if (updateDownloadState is UpdateDownloadState.Error) {
+                                    Text(
+                                        text = "Falha no download: ${updateDownloadState.message}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                }
+                                Button(
+                                    onClick = {
+                                        if (release.apkDownloadUrl != null) {
+                                            onStartUpdateDownload(release)
+                                        } else {
+                                            onOpenReleasePage(release.htmlUrl)
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_update),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    val sizeHint = if (release.apkSizeBytes > 0L) {
+                                        " (${UpdateDownloader.formatBytes(release.apkSizeBytes)})"
+                                    } else {
+                                        ""
+                                    }
+                                    Text(
+                                        if (release.apkDownloadUrl != null) {
+                                            "Baixar e instalar ${release.tagName}$sizeHint"
+                                        } else {
+                                            "Ver ${release.tagName} no GitHub"
+                                        },
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { onOpenReleasePage(release.htmlUrl) },
+                                    modifier = Modifier.align(Alignment.End),
+                                ) {
+                                    Text("Abrir página no GitHub", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
                         }
                     }
 
@@ -291,7 +384,8 @@ fun SettingsSheet(
                 ) {
                     FilledTonalButton(
                         onClick = onCheckUpdatesNow,
-                        enabled = updateState != UpdateCheckResult.Checking,
+                        enabled = updateState != UpdateCheckResult.Checking &&
+                            updateDownloadState !is UpdateDownloadState.Downloading,
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("Verificar agora", style = MaterialTheme.typography.labelMedium)
@@ -882,7 +976,7 @@ private fun ReleaseChangelogDialog(
 @Composable
 private fun SettingsCard(
     title: String,
-    content: @Composable () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(24.dp),

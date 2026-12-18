@@ -33,6 +33,11 @@ object UpdateChecker {
             if (code == HttpURLConnection.HTTP_NOT_FOUND) {
                 return@withContext UpdateCheckResult.UpToDate
             }
+            if (code == HttpURLConnection.HTTP_FORBIDDEN || code == 429) {
+                // Fallback sem API REST caso o IP compartilhado da operadora atinja rate-limit do GitHub
+                val fallback = checkLatestViaRedirect(currentVersion)
+                if (fallback != null) return@withContext fallback
+            }
             if (code !in 200..299) {
                 return@withContext UpdateCheckResult.Error("GitHub retornou HTTP $code")
             }
@@ -91,10 +96,52 @@ object UpdateChecker {
     private fun openGitHubConnection(endpoint: String, currentVersion: String): HttpURLConnection {
         return (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            useCaches = false
             connectTimeout = TIMEOUT_MS
             readTimeout = TIMEOUT_MS
             setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("Cache-Control", "no-cache")
             setRequestProperty("User-Agent", "FoxLauncher/$currentVersion")
+        }
+    }
+
+    private fun checkLatestViaRedirect(currentVersion: String): UpdateCheckResult? {
+        val base = "https://github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}"
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("$base/releases/latest").openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "HEAD"
+                useCaches = false
+                connectTimeout = TIMEOUT_MS
+                readTimeout = TIMEOUT_MS
+                setRequestProperty("User-Agent", "FoxLauncher/$currentVersion")
+            }
+            val location = conn.getHeaderField("Location") ?: return null
+            val tagMarker = "/releases/tag/"
+            val tagIdx = location.indexOf(tagMarker)
+            if (tagIdx < 0) return null
+            val tagName = location.substring(tagIdx + tagMarker.length).substringBefore("?").substringBefore("#").trim()
+            if (tagName.isEmpty()) return null
+            val remoteVersion = tagName.removePrefix("v").removePrefix("V")
+            if (isNewerVersion(remote = remoteVersion, current = currentVersion)) {
+                UpdateCheckResult.Available(
+                    ReleaseInfo(
+                        versionName = remoteVersion,
+                        tagName = tagName,
+                        title = "Fox Launcher $tagName",
+                        releaseNotes = "Nova versão disponível nas Releases oficiais do GitHub.",
+                        htmlUrl = location,
+                        apkDownloadUrl = "$base/releases/download/$tagName/FoxLauncher-$tagName.apk",
+                    ),
+                )
+            } else {
+                UpdateCheckResult.UpToDate
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
         }
     }
 
@@ -112,6 +159,7 @@ object UpdateChecker {
         val publishedDate = formatIsoDate(json.optString("published_at"))
 
         var apkUrl: String? = null
+        var apkSize = -1L
         val assets = json.optJSONArray("assets")
         if (assets != null) {
             for (i in 0 until assets.length()) {
@@ -119,6 +167,7 @@ object UpdateChecker {
                 val name = asset.optString("name")
                 if (name.endsWith(".apk", ignoreCase = true)) {
                     apkUrl = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
+                    apkSize = asset.optLong("size", -1L)
                     break
                 }
             }
@@ -131,6 +180,7 @@ object UpdateChecker {
             releaseNotes = cleanNotes,
             htmlUrl = htmlUrl,
             apkDownloadUrl = apkUrl,
+            apkSizeBytes = apkSize,
             publishedAt = publishedDate,
         )
     }

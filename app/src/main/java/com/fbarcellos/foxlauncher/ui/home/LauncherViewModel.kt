@@ -11,6 +11,7 @@ import com.fbarcellos.foxlauncher.data.IconPackInfo
 import com.fbarcellos.foxlauncher.data.IconPackManager
 import com.fbarcellos.foxlauncher.data.LauncherPreferences
 import com.fbarcellos.foxlauncher.data.UpdateChecker
+import com.fbarcellos.foxlauncher.data.UpdateDownloader
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 import com.fbarcellos.foxlauncher.data.model.BadgeStyle
 import com.fbarcellos.foxlauncher.data.model.ColorSource
@@ -22,11 +23,14 @@ import com.fbarcellos.foxlauncher.data.model.LeftPageMode
 import com.fbarcellos.foxlauncher.data.model.PlacedApp
 import com.fbarcellos.foxlauncher.data.model.PlacedFolder
 import com.fbarcellos.foxlauncher.data.model.PlacedWidgetStack
+import com.fbarcellos.foxlauncher.data.model.ReleaseInfo
 import com.fbarcellos.foxlauncher.data.model.SearchBarPosition
 import com.fbarcellos.foxlauncher.data.model.ThemeMode
 import com.fbarcellos.foxlauncher.data.model.UpdateCheckResult
+import com.fbarcellos.foxlauncher.data.model.UpdateDownloadState
 import com.fbarcellos.foxlauncher.service.FoxNotificationListenerService
 import com.fbarcellos.foxlauncher.ui.drawer.DrawerEntry
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,6 +43,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 import java.text.Collator
 import java.util.Locale
 
@@ -58,6 +63,7 @@ data class LauncherUiState(
     val installedIconPacks: List<IconPackInfo> = emptyList(),
     val iconPackVersion: Int = 0,
     val updateState: UpdateCheckResult = UpdateCheckResult.Idle,
+    val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
@@ -73,6 +79,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val installedIconPacksFlow = MutableStateFlow<List<IconPackInfo>>(emptyList())
     private val iconPackVersionFlow = MutableStateFlow(0)
     private val updateStateFlow = MutableStateFlow<UpdateCheckResult>(UpdateCheckResult.Idle)
+    private val updateDownloadStateFlow = MutableStateFlow<UpdateDownloadState>(UpdateDownloadState.Idle)
+    private var downloadJob: Job? = null
 
     private val ptBrCollator: Collator = Collator.getInstance(Locale.forLanguageTag("pt-BR")).apply {
         strength = Collator.PRIMARY
@@ -137,7 +145,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         coreBundleFlow,
         installedIconPacksFlow,
         iconPackVersionFlow,
-    ) { core, iconPacks, packVersion ->
+        updateDownloadStateFlow,
+    ) { core, iconPacks, packVersion, downloadState ->
         val projection = core.projection
         val layout = core.layout
         val dockApps = layout.dockKeys.mapNotNull { projection.appsByKey[it] }
@@ -159,6 +168,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             installedIconPacks = iconPacks,
             iconPackVersion = packVersion,
             updateState = core.updateState,
+            updateDownloadState = downloadState,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -310,8 +320,49 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
             if (result is UpdateCheckResult.Available || result is UpdateCheckResult.UpToDate) {
                 preferences.setLastUpdateCheck(System.currentTimeMillis())
+                val currentDownload = updateDownloadStateFlow.value
+                if (downloadJob?.isActive != true && currentDownload !is UpdateDownloadState.ReadyToInstall) {
+                    updateDownloadStateFlow.value = UpdateDownloadState.Idle
+                }
             }
         }
+    }
+
+    fun startUpdateDownload(release: ReleaseInfo, onReadyToInstall: (File) -> Unit) {
+        if (downloadJob?.isActive == true) return
+        val existingReady = updateDownloadStateFlow.value as? UpdateDownloadState.ReadyToInstall
+        if (existingReady != null && existingReady.tagName == release.tagName) {
+            val cached = File(existingReady.apkFilePath)
+            if (UpdateDownloader.isValidCachedApk(cached)) {
+                onReadyToInstall(cached)
+                return
+            }
+        }
+        downloadJob = viewModelScope.launch {
+            updateDownloadStateFlow.value = UpdateDownloadState.Downloading(0, 0L, release.apkSizeBytes)
+            val result = UpdateDownloader.downloadReleaseApk(
+                context = getApplication(),
+                release = release,
+                onProgress = { downloaded, total ->
+                    val pct = if (total > 0L) ((downloaded * 100L) / total).toInt().coerceIn(0, 100) else 0
+                    updateDownloadStateFlow.value = UpdateDownloadState.Downloading(pct, downloaded, total)
+                },
+            )
+            result.onSuccess { file ->
+                updateDownloadStateFlow.value = UpdateDownloadState.ReadyToInstall(file.absolutePath, release.tagName)
+                onReadyToInstall(file)
+            }.onFailure { err ->
+                updateDownloadStateFlow.value = UpdateDownloadState.Error(
+                    err.localizedMessage ?: "Falha ao baixar o APK.",
+                )
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        downloadJob?.cancel()
+        downloadJob = null
+        updateDownloadStateFlow.value = UpdateDownloadState.Idle
     }
 
     // --- Preferências ---

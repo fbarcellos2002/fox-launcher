@@ -48,6 +48,7 @@ import androidx.lifecycle.lifecycleScope
 import com.fbarcellos.foxlauncher.data.LauncherPreferences
 import com.fbarcellos.foxlauncher.data.NoteDocumentExporter
 import com.fbarcellos.foxlauncher.data.NoteExportFormat
+import com.fbarcellos.foxlauncher.data.UpdateDownloader
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
 import com.fbarcellos.foxlauncher.data.model.LeftPageMode
@@ -103,6 +104,7 @@ class MainActivity : ComponentActivity() {
 
     private var pendingExportNote: QuickNote? = null
     private var pendingExportFormat: NoteExportFormat? = null
+    private var pendingInstallApkPath: String? = null
 
     private var homeReturnSignal by mutableIntStateOf(0)
     private var backgroundCleanupSignal by mutableIntStateOf(0)
@@ -212,6 +214,9 @@ class MainActivity : ComponentActivity() {
         appWidgetManager = AppWidgetManager.getInstance(applicationContext)
         appWidgetHost = AppWidgetHost(applicationContext, APPWIDGET_HOST_ID)
         WallpaperHelper.cleanupLegacyAndDrafts(this)
+        lifecycleScope.launch(Dispatchers.IO) {
+            UpdateDownloader.cleanupOldApks(this@MainActivity)
+        }
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -694,6 +699,7 @@ class MainActivity : ComponentActivity() {
                             installedIconPacks = uiState.installedIconPacks,
                             iconPackVersion = uiState.iconPackVersion,
                             updateState = uiState.updateState,
+                            updateDownloadState = uiState.updateDownloadState,
                             iconCache = viewModel.iconCache,
                             isNotificationAccessGranted = isNotificationAccessGranted,
                             isDefaultLauncher = isDefaultLauncher,
@@ -715,7 +721,16 @@ class MainActivity : ComponentActivity() {
                             onAutoCheckUpdatesChange = viewModel::setAutoCheckUpdates,
                             onUnhideApp = { viewModel.setAppHidden(it, hidden = false) },
                             onCheckUpdatesNow = { viewModel.checkForUpdates(silent = false) },
-                            onDownloadUpdate = { SystemActions.openUrl(this@MainActivity, it) },
+                            onStartUpdateDownload = { release ->
+                                viewModel.startUpdateDownload(release) { apkFile ->
+                                    installUpdateApk(apkFile)
+                                }
+                            },
+                            onInstallDownloadedUpdate = { apkPath ->
+                                installUpdateApk(File(apkPath))
+                            },
+                            onCancelUpdateDownload = viewModel::cancelUpdateDownload,
+                            onOpenReleasePage = { url -> SystemActions.openUrl(this@MainActivity, url) },
                             onOpenWidgetPicker = {
                                 widgetPickerStackId = null
                                 showWidgetPicker = true
@@ -965,7 +980,17 @@ class MainActivity : ComponentActivity() {
                     if (showUpdateDialog && availableUpdate != null) {
                         UpdateBannerDialog(
                             release = availableUpdate,
-                            onDownloadClick = { SystemActions.openUrl(this@MainActivity, it) },
+                            downloadState = uiState.updateDownloadState,
+                            onStartDownload = {
+                                viewModel.startUpdateDownload(availableUpdate) { apkFile ->
+                                    installUpdateApk(apkFile)
+                                }
+                            },
+                            onInstallReady = { apkPath ->
+                                installUpdateApk(File(apkPath))
+                            },
+                            onCancelDownload = viewModel::cancelUpdateDownload,
+                            onOpenReleasePage = { url -> SystemActions.openUrl(this@MainActivity, url) },
                             onDismiss = { showUpdateDialog = false },
                         )
                     }
@@ -989,6 +1014,17 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         enableHighRefreshRate()
         permissionRefreshTick++
+        val pendingApk = pendingInstallApkPath
+        if (pendingApk != null) {
+            pendingInstallApkPath = null
+            if (UpdateDownloader.canInstallPackages(this)) {
+                installUpdateApk(File(pendingApk))
+            } else {
+                awaitingExternalPicker = false
+            }
+        } else {
+            awaitingExternalPicker = false
+        }
     }
 
     override fun onStop() {
@@ -1084,6 +1120,39 @@ class MainActivity : ComponentActivity() {
                 }
         } else {
             SystemActions.openHomeSettings(this)
+        }
+    }
+
+    private fun installUpdateApk(apkFile: File) {
+        if (!UpdateDownloader.isValidCachedApk(apkFile)) {
+            viewModel.cancelUpdateDownload()
+            Toast.makeText(this, "Arquivo da atualização expirado. Baixe novamente.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (UpdateDownloader.canInstallPackages(this)) {
+            pendingInstallApkPath = null
+            awaitingExternalPicker = true
+            runCatching {
+                startActivity(UpdateDownloader.createInstallApkIntent(this, apkFile))
+            }.onFailure {
+                awaitingExternalPicker = false
+                Toast.makeText(this, "Não foi possível abrir o instalador do Android.", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            pendingInstallApkPath = apkFile.absolutePath
+            awaitingExternalPicker = true
+            Toast.makeText(
+                this,
+                "Ative \"Permitir desta fonte\" para o Fox Launcher e volte.",
+                Toast.LENGTH_LONG,
+            ).show()
+            runCatching {
+                startActivity(UpdateDownloader.createUnknownSourcesSettingsIntent(this))
+            }.onFailure {
+                awaitingExternalPicker = false
+                pendingInstallApkPath = null
+                Toast.makeText(this, "Não foi possível abrir as permissões de instalação.", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

@@ -16,6 +16,9 @@
     <!-- Permite solicitar desinstalação de aplicativos pelo menu de clique longo -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
+    <!-- Permite instalar atualizações oficiais baixadas diretamente das GitHub Releases -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- Permite definir papel de parede (Tela Inicial e Bloqueio) direto pelo Fox Launcher -->
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.SET_WALLPAPER_HINTS" />
@@ -91,6 +94,17 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/fox_clock_widget_info" />
         </receiver>
+
+        <!-- FileProvider seguro para instalar o APK de atualização baixado em cacheDir/updates -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>
