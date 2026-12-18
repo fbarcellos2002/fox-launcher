@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.fbarcellos.foxlauncher.data.model.BadgeStyle
 import com.fbarcellos.foxlauncher.data.model.ColorSource
+import com.fbarcellos.foxlauncher.data.model.CompatibilityProfile
 import com.fbarcellos.foxlauncher.data.model.DrawerFolder
 import com.fbarcellos.foxlauncher.data.model.DrawerMode
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
@@ -60,6 +61,7 @@ class LauncherPreferences(context: Context) {
         val ENABLE_BLUR = booleanPreferencesKey("enable_blur")
         val SHOW_HOME_LABELS = booleanPreferencesKey("show_home_labels")
         val LEFT_PAGE_MODE = stringPreferencesKey("left_page_mode")
+        val COMPATIBILITY_PROFILE = stringPreferencesKey("compatibility_profile")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
 
         val HOME_PAGE_COUNT = intPreferencesKey("home_page_count")
@@ -96,6 +98,7 @@ class LauncherPreferences(context: Context) {
             enableBlur = prefs[Keys.ENABLE_BLUR] ?: true,
             showAppLabelsOnHome = prefs[Keys.SHOW_HOME_LABELS] ?: true,
             leftPageMode = prefs.enumValue(Keys.LEFT_PAGE_MODE, LeftPageMode.NOTES),
+            compatibilityProfile = prefs.enumValue(Keys.COMPATIBILITY_PROFILE, CompatibilityProfile.AUTO),
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
         )
     }.distinctUntilChanged()
@@ -189,6 +192,8 @@ class LauncherPreferences(context: Context) {
     suspend fun setEnableBlur(enable: Boolean) = editKey(Keys.ENABLE_BLUR, enable)
     suspend fun setShowAppLabelsOnHome(show: Boolean) = editKey(Keys.SHOW_HOME_LABELS, show)
     suspend fun setLeftPageMode(mode: LeftPageMode) = editKey(Keys.LEFT_PAGE_MODE, mode.name)
+    suspend fun setCompatibilityProfile(profile: CompatibilityProfile) =
+        editKey(Keys.COMPATIBILITY_PROFILE, profile.name)
     suspend fun setAutoCheckUpdates(enabled: Boolean) = editKey(Keys.AUTO_CHECK_UPDATES, enabled)
     suspend fun setLastUpdateCheck(timestampMs: Long) = editKey(Keys.LAST_UPDATE_CHECK_MS, timestampMs)
 

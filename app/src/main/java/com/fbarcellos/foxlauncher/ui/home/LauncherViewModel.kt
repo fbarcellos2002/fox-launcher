@@ -15,6 +15,7 @@ import com.fbarcellos.foxlauncher.data.UpdateDownloader
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 import com.fbarcellos.foxlauncher.data.model.BadgeStyle
 import com.fbarcellos.foxlauncher.data.model.ColorSource
+import com.fbarcellos.foxlauncher.data.model.CompatibilityProfile
 import com.fbarcellos.foxlauncher.data.model.DrawerMode
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
 import com.fbarcellos.foxlauncher.data.model.HomeLayoutState
@@ -256,33 +257,55 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshInstalledApps() {
-        viewModelScope.launch { reloadAppsAndPrune(initializeDockIfNeeded = true) }
+        viewModelScope.launch {
+            reloadAppsAndPrune(
+                initializeDockIfNeeded = true,
+                refreshIconPacks = true,
+            )
+        }
     }
 
     private fun observePackageUpdates() {
         viewModelScope.launch {
+            var pendingRefreshIconPacks = false
             repository.observePackageChanges()
                 .conflate()
-                .collectLatest {
-                    // Agrupa rajadas de broadcasts (ex.: várias atualizações da Play Store) em 1 única varredura
-                    delay(300L)
-                    reloadAppsAndPrune(initializeDockIfNeeded = false)
+                .collectLatest { event ->
+                    if (event.refreshIconPacks) pendingRefreshIconPacks = true
+                    // Agrupa rajadas de broadcasts (ex.: várias atualizações da Play Store / MIUI Security)
+                    delay(500L)
+                    val refreshPacks = pendingRefreshIconPacks
+                    pendingRefreshIconPacks = false
+                    reloadAppsAndPrune(
+                        initializeDockIfNeeded = false,
+                        refreshIconPacks = refreshPacks,
+                    )
                 }
         }
     }
 
-    private suspend fun reloadAppsAndPrune(initializeDockIfNeeded: Boolean) {
+    private suspend fun reloadAppsAndPrune(
+        initializeDockIfNeeded: Boolean,
+        refreshIconPacks: Boolean,
+    ) {
         val apps = repository.loadInstalledApps()
-        installedAppsFlow.value = apps
-        installedIconPacksFlow.value = iconPackManager.getInstalledIconPacks()
+        val appsChanged = apps != installedAppsFlow.value
+        if (appsChanged) {
+            installedAppsFlow.value = apps
+        }
+        if (refreshIconPacks || installedIconPacksFlow.value.isEmpty()) {
+            installedIconPacksFlow.value = iconPackManager.getInstalledIconPacks()
+        }
         if (apps.isEmpty()) return
 
         val layout = preferences.layoutFlow.first()
         if (initializeDockIfNeeded && !layout.initialized) {
             preferences.initializeDefaultDock(repository.suggestDefaultDock(apps))
-        } else {
+        } else if (appsChanged) {
             preferences.pruneUninstalledKeys(apps.map { it.componentKey }.toSet())
         }
+
+        if (!appsChanged && !initializeDockIfNeeded) return
 
         // Pré-aquece ícones da Home, Dock e primeiras telas da Gaveta em background (0ms ao abrir)
         val appsByKey = apps.associateBy { it.componentKey }
@@ -404,6 +427,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setEnableBlur(enable: Boolean) = launch { preferences.setEnableBlur(enable) }
     fun setShowAppLabelsOnHome(show: Boolean) = launch { preferences.setShowAppLabelsOnHome(show) }
     fun setLeftPageMode(mode: LeftPageMode) = launch { preferences.setLeftPageMode(mode) }
+    fun setCompatibilityProfile(profile: CompatibilityProfile) = launch {
+        preferences.setCompatibilityProfile(profile)
+    }
     fun setAutoCheckUpdates(enabled: Boolean) = launch { preferences.setAutoCheckUpdates(enabled) }
 
     // --- Bloco de Notas & Tarefas ---

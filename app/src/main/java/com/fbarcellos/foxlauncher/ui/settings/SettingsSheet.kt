@@ -64,6 +64,7 @@ import com.fbarcellos.foxlauncher.data.UpdateDownloader
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 import com.fbarcellos.foxlauncher.data.model.BadgeStyle
 import com.fbarcellos.foxlauncher.data.model.ColorSource
+import com.fbarcellos.foxlauncher.data.model.CompatibilityProfile
 import com.fbarcellos.foxlauncher.data.model.DrawerMode
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
 import com.fbarcellos.foxlauncher.data.model.LauncherSettings
@@ -88,6 +89,7 @@ fun SettingsSheet(
     iconCache: IconMemoryCache,
     isNotificationAccessGranted: Boolean,
     isDefaultLauncher: Boolean,
+    detectedRomLabel: String,
     onDrawerModeChange: (DrawerMode) -> Unit,
     onSearchBarPositionChange: (SearchBarPosition) -> Unit,
     onDrawerSortModeChange: (DrawerSortMode) -> Unit,
@@ -103,6 +105,7 @@ fun SettingsSheet(
     onEnableBlurChange: (Boolean) -> Unit,
     onShowHomeLabelsChange: (Boolean) -> Unit,
     onLeftPageModeChange: (LeftPageMode) -> Unit,
+    onCompatibilityProfileChange: (CompatibilityProfile) -> Unit,
     onAutoCheckUpdatesChange: (Boolean) -> Unit,
     onUnhideApp: (AppInfo) -> Unit,
     onCheckUpdatesNow: () -> Unit,
@@ -116,6 +119,7 @@ fun SettingsSheet(
     onOpenNotificationAccessSettings: () -> Unit,
     onOpenDefaultLauncherSettings: () -> Unit,
     onOpenWallpaperPicker: () -> Unit,
+    onOpenSelfAppSettings: () -> Unit,
     onOpenGitHubRepo: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -691,6 +695,51 @@ fun SettingsSheet(
 
             // Organização e Sistema
             SettingsCard(title = "Organização e Sistema") {
+                SectionSubLabel("Compatibilidade do sistema ($detectedRomLabel)")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.compatibilityProfile == CompatibilityProfile.AUTO,
+                        onClick = { onCompatibilityProfileChange(CompatibilityProfile.AUTO) },
+                        label = { Text("Automático") },
+                    )
+                    FilterChip(
+                        selected = settings.compatibilityProfile == CompatibilityProfile.MAXIMUM_FLUIDITY,
+                        onClick = { onCompatibilityProfileChange(CompatibilityProfile.MAXIMUM_FLUIDITY) },
+                        label = { Text("Máxima fluidez") },
+                    )
+                    FilterChip(
+                        selected = settings.compatibilityProfile == CompatibilityProfile.FULL_VISUAL,
+                        onClick = { onCompatibilityProfileChange(CompatibilityProfile.FULL_VISUAL) },
+                        label = { Text("Visual completo") },
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = when (settings.compatibilityProfile) {
+                        CompatibilityProfile.AUTO ->
+                            "Ajusta automaticamente desfoque de janela e taxa de atualização para este sistema."
+                        CompatibilityProfile.MAXIMUM_FLUIDITY ->
+                            "Desativa desfoques pesados de GPU/janela para máxima estabilidade em qualquer aparelho."
+                        CompatibilityProfile.FULL_VISUAL ->
+                            "Mantém todos os efeitos visuais e tentativa de trava de 120Hz suportados pelo aparelho."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                )
+                SettingsNavRow(
+                    iconRes = R.drawable.ic_settings,
+                    title = "Bateria e segundo plano",
+                    subtitle = "Defina \"Sem restrições\" se o sistema fechar o launcher na limpeza",
+                    onClick = onOpenSelfAppSettings,
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                )
                 SettingsNavRow(
                     iconRes = R.drawable.ic_hide,
                     title = "Apps ocultos",

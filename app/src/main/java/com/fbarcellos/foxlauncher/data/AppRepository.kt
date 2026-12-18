@@ -19,6 +19,10 @@ import kotlinx.coroutines.withContext
 import java.text.Collator
 import java.util.Locale
 
+data class PackageChangeEvent(
+    val refreshIconPacks: Boolean,
+)
+
 class AppRepository(
     context: Context,
     private val iconCache: IconMemoryCache,
@@ -133,14 +137,29 @@ class AppRepository(
         return pkg
     }
 
-    fun observePackageChanges(): Flow<Unit> = callbackFlow {
+    fun observePackageChanges(): Flow<PackageChangeEvent> = callbackFlow {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                val changedPkg = intent?.data?.schemeSpecificPart
+                val action = intent?.action ?: return
+                val changedPkg = intent.data?.schemeSpecificPart
+
+                // No HyperOS/MIUI e One UI, serviços do sistema (Play Services, Security, Game Turbo)
+                // disparam ACTION_PACKAGE_CHANGED apenas para componentes internos que não alteram
+                // os ícones do launcher. Ignorar esses eventos elimina engasgos aleatórios em 2º plano.
+                if (action == Intent.ACTION_PACKAGE_CHANGED) {
+                    val changedComponents = intent.getStringArrayExtra(Intent.EXTRA_CHANGED_COMPONENT_NAME_LIST)
+                    if (changedComponents != null && changedComponents.none { it == changedPkg }) {
+                        return
+                    }
+                }
+
                 if (!changedPkg.isNullOrBlank()) {
                     iconCache.invalidatePackage(changedPkg)
                 }
-                trySend(Unit)
+                val isInstallOrRemove = action == Intent.ACTION_PACKAGE_ADDED ||
+                    action == Intent.ACTION_PACKAGE_REMOVED ||
+                    action == Intent.ACTION_PACKAGE_REPLACED
+                trySend(PackageChangeEvent(refreshIconPacks = isInstallOrRemove))
             }
         }
 

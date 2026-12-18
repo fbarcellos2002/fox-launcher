@@ -43,6 +43,12 @@ enum class LeftPageMode {
     OFF,
 }
 
+enum class CompatibilityProfile {
+    AUTO,
+    MAXIMUM_FLUIDITY,
+    FULL_VISUAL,
+}
+
 @Immutable
 data class LauncherSettings(
     val drawerMode: DrawerMode = DrawerMode.VERTICAL,
@@ -60,5 +66,6 @@ data class LauncherSettings(
     val enableBlur: Boolean = true,
     val showAppLabelsOnHome: Boolean = true,
     val leftPageMode: LeftPageMode = LeftPageMode.NOTES,
+    val compatibilityProfile: CompatibilityProfile = CompatibilityProfile.AUTO,
     val autoCheckUpdates: Boolean = true,
 )

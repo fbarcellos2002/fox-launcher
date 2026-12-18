@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 import com.fbarcellos.foxlauncher.data.model.ColorSource
+import com.fbarcellos.foxlauncher.data.model.CompatibilityProfile
 import com.fbarcellos.foxlauncher.data.model.DrawerFolder
 import com.fbarcellos.foxlauncher.data.model.DrawerMode
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
@@ -173,7 +174,9 @@ fun AppDrawerSheet(
     val baseDrawerIconSize = if (effectiveGridColumns >= 5) 46.dp else 52.dp
     val drawerIconSize = (baseDrawerIconSize * (settings.iconScalePercent / 100f)).coerceIn(30.dp, 60.dp)
 
-    val scrimAlpha = if (settings.enableBlur) 0.58f else 0.86f
+    val blurActive = settings.enableBlur &&
+        settings.compatibilityProfile != CompatibilityProfile.MAXIMUM_FLUIDITY
+    val scrimAlpha = if (blurActive) 0.64f else 0.88f
     val showAlphaBar = settings.drawerMode == DrawerMode.VERTICAL &&
         settings.drawerSortMode == DrawerSortMode.ALPHABETICAL &&
         settings.showAlphabetIndex &&

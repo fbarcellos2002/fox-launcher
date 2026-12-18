@@ -7,7 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -46,6 +45,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.core.view.WindowCompat
 import java.io.File
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.fbarcellos.foxlauncher.data.LauncherPreferences
@@ -59,7 +59,10 @@ import com.fbarcellos.foxlauncher.data.model.PlacedApp
 import com.fbarcellos.foxlauncher.data.model.QuickNote
 import com.fbarcellos.foxlauncher.data.model.UpdateCheckResult
 import com.fbarcellos.foxlauncher.service.FoxNotificationListenerService
+import com.fbarcellos.foxlauncher.system.DeviceEnvironment
+import com.fbarcellos.foxlauncher.system.RomFamily
 import com.fbarcellos.foxlauncher.system.SystemActions
+import com.fbarcellos.foxlauncher.system.SystemCompatibility
 import com.fbarcellos.foxlauncher.ui.components.ActionSheetOrigin
 import com.fbarcellos.foxlauncher.ui.components.AppActionSheet
 import com.fbarcellos.foxlauncher.ui.components.DragPayload
@@ -101,6 +104,10 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var appWidgetManager: AppWidgetManager
     private lateinit var appWidgetHost: AppWidgetHost
+    private lateinit var deviceEnvironment: DeviceEnvironment
+    private var useSoftRefreshRateOnly: Boolean = true
+    private var currentWindowBlurActive: Boolean = false
+    private var isWindowFocused by mutableStateOf(true)
 
     private var pendingWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
     private var pendingWidgetProvider: AppWidgetProviderInfo? = null
@@ -214,7 +221,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        enableHighRefreshRate()
+        deviceEnvironment = SystemCompatibility.inspectDevice(this)
+        useSoftRefreshRateOnly = deviceEnvironment.romFamily != RomFamily.STANDARD_AOSP
+        enableHighRefreshRate(useSoftRefreshRateOnly)
 
         appWidgetManager = AppWidgetManager.getInstance(applicationContext)
         appWidgetHost = AppWidgetHost(applicationContext, APPWIDGET_HOST_ID)
@@ -416,15 +425,32 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Blur nativo do papel de parede via snapshotFlow (máximo 1 IPC ao abrir e 1 ao fechar)
-            LaunchedEffect(uiState.settings.enableBlur) {
-                if (!uiState.settings.enableBlur) {
+            val compatibilityPolicy = remember(
+                deviceEnvironment,
+                uiState.settings.compatibilityProfile,
+                uiState.settings.enableBlur,
+            ) {
+                SystemCompatibility.resolvePolicy(
+                    environment = deviceEnvironment,
+                    profile = uiState.settings.compatibilityProfile,
+                    enableBlur = uiState.settings.enableBlur,
+                )
+            }
+
+            LaunchedEffect(compatibilityPolicy.useSoftRefreshRateOnly) {
+                useSoftRefreshRateOnly = compatibilityPolicy.useSoftRefreshRateOnly
+                enableHighRefreshRate(useSoftRefreshRateOnly)
+            }
+
+            // Blur nativo do papel de parede via snapshotFlow (respeita perfil da OEM e nunca trava o SurfaceFlinger)
+            LaunchedEffect(compatibilityPolicy.useCrossWindowBlur) {
+                if (!compatibilityPolicy.useCrossWindowBlur) {
                     applyWindowBackgroundBlur(false)
                     return@LaunchedEffect
                 }
                 snapshotFlow {
                     val dp = if (dragController.isDraggingFromDrawer) 0f else drawerProgress.value
-                    dp > 0.12f || isSettingsOpen || isWallpaperStudioOpen || openFolderTarget != null
+                    isWindowFocused && (dp > 0.18f || isSettingsOpen || isWallpaperStudioOpen || openFolderTarget != null)
                 }
                     .distinctUntilChanged()
                     .collect { shouldBlur ->
@@ -555,12 +581,10 @@ class MainActivity : ComponentActivity() {
                 themeMode = uiState.settings.themeMode,
                 colorSource = uiState.settings.colorSource,
             ) {
-                // Blur progressivo em GPU (6 degraus pré-alocados) + zoom-out 1:1 com ZERO recomposições da Home!
-                val enableBlur = uiState.settings.enableBlur
-                val blurEffects = remember {
-                    floatArrayOf(4f, 8f, 13f, 18f, 24f, 30f).map { r ->
-                        BlurEffect(radiusX = r, radiusY = r, edgeTreatment = TileMode.Clamp)
-                    }
+                // 1 único BlurEffect pré-alocado em GPU (sem realocar buffers durante o arrasto!) + zoom-out 1:1
+                val useHomeGpuBlur = compatibilityPolicy.useHomeGpuBlur
+                val steadyHomeBlurEffect = remember {
+                    BlurEffect(radiusX = 16f, radiusY = 16f, edgeTreatment = TileMode.Clamp)
                 }
                 val modalBlurProgress by animateFloatAsState(
                     targetValue = if (isModalOverlayOpen) 1f else 0f,
@@ -570,15 +594,10 @@ class MainActivity : ComponentActivity() {
                 val homeLayerModifier = Modifier.graphicsLayer {
                     val dp = if (dragController.isDraggingFromDrawer) 0f else drawerProgress.value
                     val p = maxOf(dp, modalBlurProgress)
-                    val s = 1f - 0.045f * p
+                    val s = 1f - 0.04f * p
                     scaleX = s
                     scaleY = s
-                    if (enableBlur && p > 0.04f) {
-                        val idx = ((p * blurEffects.size).toInt() - 1).coerceIn(0, blurEffects.lastIndex)
-                        renderEffect = blurEffects[idx]
-                    } else {
-                        renderEffect = null
-                    }
+                    renderEffect = if (useHomeGpuBlur && p > 0.12f) steadyHomeBlurEffect else null
                 }
 
                 Box(
@@ -796,6 +815,7 @@ class MainActivity : ComponentActivity() {
                             iconCache = viewModel.iconCache,
                             isNotificationAccessGranted = isNotificationAccessGranted,
                             isDefaultLauncher = isDefaultLauncher,
+                            detectedRomLabel = deviceEnvironment.detectedLabel,
                             onDrawerModeChange = viewModel::setDrawerMode,
                             onSearchBarPositionChange = viewModel::setSearchBarPosition,
                             onDrawerSortModeChange = viewModel::setDrawerSortMode,
@@ -811,6 +831,7 @@ class MainActivity : ComponentActivity() {
                             onEnableBlurChange = viewModel::setEnableBlur,
                             onShowHomeLabelsChange = viewModel::setShowAppLabelsOnHome,
                             onLeftPageModeChange = viewModel::setLeftPageMode,
+                            onCompatibilityProfileChange = viewModel::setCompatibilityProfile,
                             onAutoCheckUpdatesChange = viewModel::setAutoCheckUpdates,
                             onUnhideApp = { viewModel.setAppHidden(it, hidden = false) },
                             onCheckUpdatesNow = { viewModel.checkForUpdates(silent = false) },
@@ -842,6 +863,10 @@ class MainActivity : ComponentActivity() {
                             onOpenWallpaperPicker = {
                                 isSettingsOpen = false
                                 isWallpaperStudioOpen = true
+                            },
+                            onOpenSelfAppSettings = {
+                                awaitingExternalPicker = true
+                                SystemActions.openAppInfo(this@MainActivity, packageName)
                             },
                             onOpenGitHubRepo = {
                                 SystemActions.openUrl(
@@ -1100,12 +1125,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        runCatching { appWidgetHost.startListening() }
+        // Adia o IPC de AppWidgetHost para após o primeiro frame de retorno à Home (evita engasgo no HyperOS)
+        window.decorView.post {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                runCatching { appWidgetHost.startListening() }
+            }
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        enableHighRefreshRate()
+        enableHighRefreshRate(useSoftRefreshRateOnly)
         permissionRefreshTick++
         val pendingApk = pendingInstallApkPath
         if (pendingApk != null) {
@@ -1120,8 +1150,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        // Libera imediatamente qualquer blur de janela para não conflitar com Recentes / Central de Controle da OEM
+        applyWindowBackgroundBlur(false)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        isWindowFocused = hasFocus
+        if (!hasFocus) {
+            applyWindowBackgroundBlur(false)
+        }
+    }
+
     override fun onStop() {
         super.onStop()
+        applyWindowBackgroundBlur(false)
         runCatching { appWidgetHost.stopListening() }
         // Ao sair para outro app ou para a tela de Recentes/Limpeza de memória,
         // limpa overlays transitórios (exceto quando estamos aguardando um seletor interno).
@@ -1332,7 +1377,7 @@ class MainActivity : ComponentActivity() {
         runCatching { appWidgetHost.deleteAppWidgetId(appWidgetId) }
     }
 
-    private fun enableHighRefreshRate() {
+    private fun enableHighRefreshRate(softOnly: Boolean) {
         runCatching {
             val activeDisplay = display ?: return
             val currentMode = activeDisplay.mode
@@ -1346,28 +1391,25 @@ class MainActivity : ComponentActivity() {
                 ?: return
 
             val attrs = window.attributes
-            if (attrs.preferredDisplayModeId != bestMode.modeId || attrs.preferredRefreshRate != bestMode.refreshRate) {
-                attrs.preferredDisplayModeId = bestMode.modeId
-                attrs.preferredRefreshRate = bestMode.refreshRate
+            val targetModeId = if (softOnly) 0 else bestMode.modeId
+            val targetRate = bestMode.refreshRate
+            if (attrs.preferredDisplayModeId != targetModeId || attrs.preferredRefreshRate != targetRate) {
+                attrs.preferredDisplayModeId = targetModeId
+                attrs.preferredRefreshRate = targetRate
                 window.attributes = attrs
             }
         }
     }
 
     private fun applyWindowBackgroundBlur(enabled: Boolean) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            runCatching {
-                val canBlur = windowManager.isCrossWindowBlurEnabled
-                if (enabled && canBlur) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                    window.attributes = window.attributes.apply { blurBehindRadius = 36 }
-                    window.setBackgroundBlurRadius(36)
-                } else {
-                    window.attributes = window.attributes.apply { blurBehindRadius = 0 }
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                    window.setBackgroundBlurRadius(0)
-                }
-            }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        if (currentWindowBlurActive == enabled) return
+        currentWindowBlurActive = enabled
+        runCatching {
+            val canBlur = windowManager.isCrossWindowBlurEnabled
+            // Usa apenas setBackgroundBlurRadius (sem FLAG_BLUR_BEHIND nem relayout de window.attributes),
+            // evitando travamentos no SurfaceFlinger em HyperOS, ColorOS e One UI.
+            window.setBackgroundBlurRadius(if (enabled && canBlur) 28 else 0)
         }
     }
 

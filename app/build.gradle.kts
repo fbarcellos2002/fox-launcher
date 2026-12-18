@@ -10,7 +10,7 @@ plugins {
 val appVersionName = (project.findProperty("versionName") as String?)
     ?.removePrefix("v")
     ?.takeIf { it.isNotBlank() }
-    ?: "1.4.2"
+    ?: "1.5.0"
 
 fun computeVersionCode(version: String): Int {
     val explicit = (project.findProperty("versionCode") as String?)?.toIntOrNull()
@@ -135,5 +135,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
 
     implementation("androidx.datastore:datastore-preferences:1.1.1")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
