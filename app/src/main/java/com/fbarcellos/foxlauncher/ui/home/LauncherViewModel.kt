@@ -27,10 +27,13 @@ import com.fbarcellos.foxlauncher.data.model.ThemeMode
 import com.fbarcellos.foxlauncher.data.model.UpdateCheckResult
 import com.fbarcellos.foxlauncher.service.FoxNotificationListenerService
 import com.fbarcellos.foxlauncher.ui.drawer.DrawerEntry
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -221,32 +224,35 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshInstalledApps() {
-        viewModelScope.launch {
-            val apps = repository.loadInstalledApps()
-            installedAppsFlow.value = apps
-            installedIconPacksFlow.value = iconPackManager.getInstalledIconPacks()
-
-            val layout = preferences.layoutFlow.first()
-            if (!layout.initialized && apps.isNotEmpty()) {
-                val suggestedDock = repository.suggestDefaultDock(apps)
-                preferences.initializeDefaultDock(suggestedDock)
-            } else if (apps.isNotEmpty()) {
-                preferences.pruneUninstalledKeys(apps.map { it.componentKey }.toSet())
-            }
-        }
+        viewModelScope.launch { reloadAppsAndPrune(initializeDockIfNeeded = true) }
     }
 
     private fun observePackageUpdates() {
         viewModelScope.launch {
-            repository.observePackageChanges().collect {
-                val apps = repository.loadInstalledApps()
-                installedAppsFlow.value = apps
-                installedIconPacksFlow.value = iconPackManager.getInstalledIconPacks()
-                if (apps.isNotEmpty()) {
-                    preferences.pruneUninstalledKeys(apps.map { it.componentKey }.toSet())
+            repository.observePackageChanges()
+                .conflate()
+                .collectLatest {
+                    // Agrupa rajadas de broadcasts (ex.: várias atualizações da Play Store) em 1 única varredura
+                    delay(300L)
+                    reloadAppsAndPrune(initializeDockIfNeeded = false)
                 }
+        }
+    }
+
+    private suspend fun reloadAppsAndPrune(initializeDockIfNeeded: Boolean) {
+        val apps = repository.loadInstalledApps()
+        installedAppsFlow.value = apps
+        installedIconPacksFlow.value = iconPackManager.getInstalledIconPacks()
+        if (apps.isEmpty()) return
+
+        if (initializeDockIfNeeded) {
+            val layout = preferences.layoutFlow.first()
+            if (!layout.initialized) {
+                preferences.initializeDefaultDock(repository.suggestDefaultDock(apps))
+                return
             }
         }
+        preferences.pruneUninstalledKeys(apps.map { it.componentKey }.toSet())
     }
 
     private fun observeIconPackSelection() {

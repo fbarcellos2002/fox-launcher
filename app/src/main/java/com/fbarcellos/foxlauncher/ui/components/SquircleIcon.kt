@@ -21,20 +21,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -58,6 +58,13 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Quadrado com bordas arredondadas proporcional ao tamanho do ícone.
  */
 val SquircleShape = RoundedCornerShape(percent = 24)
+private val TileContainerShape = RoundedCornerShape(16.dp)
+private val BadgePillShape = RoundedCornerShape(50)
+private val TileLabelShadow = Shadow(
+    color = Color.Black.copy(alpha = 0.65f),
+    offset = Offset(0f, 1.5f),
+    blurRadius = 4f,
+)
 
 @Composable
 fun SquircleAppIcon(
@@ -70,36 +77,34 @@ fun SquircleAppIcon(
     badgeStyle: BadgeStyle = BadgeStyle.OFF,
     modifier: Modifier = Modifier,
 ) {
-    val bgArgb = MaterialTheme.colorScheme.primaryContainer.toArgb()
-    val fgArgb = MaterialTheme.colorScheme.onPrimaryContainer.toArgb()
+    val bgArgb = if (themed) MaterialTheme.colorScheme.primaryContainer.toArgb() else 0
+    val fgArgb = if (themed) MaterialTheme.colorScheme.onPrimaryContainer.toArgb() else 0
 
-    val iconBitmap: ImageBitmap? by produceState(
-        initialValue = iconCache.getCached(
-            componentKey = app.componentKey,
-            themed = themed,
-            bgArgb = bgArgb,
-            fgArgb = fgArgb,
-            packVersion = iconPackVersion,
-        ),
-        key1 = app.componentKey,
-        key2 = "$themed:$bgArgb:$fgArgb:$iconPackVersion",
-    ) {
-        val cached = iconCache.getCached(
-            componentKey = app.componentKey,
-            themed = themed,
-            bgArgb = bgArgb,
-            fgArgb = fgArgb,
-            packVersion = iconPackVersion,
+    // Fast-path sem coroutine nem alocação de string quando o ícone já está no LruCache
+    var iconBitmap by remember(app.componentKey, themed, bgArgb, fgArgb, iconPackVersion) {
+        mutableStateOf(
+            iconCache.getCached(
+                componentKey = app.componentKey,
+                themed = themed,
+                bgArgb = bgArgb,
+                fgArgb = fgArgb,
+                packVersion = iconPackVersion,
+            ),
         )
-        value = cached ?: iconCache.loadIcon(
-            componentKey = app.componentKey,
-            packageName = app.packageName,
-            activityName = app.activityName,
-            themed = themed,
-            bgArgb = bgArgb,
-            fgArgb = fgArgb,
-            packVersion = iconPackVersion,
-        )
+    }
+
+    if (iconBitmap == null) {
+        LaunchedEffect(app.componentKey, themed, bgArgb, fgArgb, iconPackVersion) {
+            iconBitmap = iconCache.loadIcon(
+                componentKey = app.componentKey,
+                packageName = app.packageName,
+                activityName = app.activityName,
+                themed = themed,
+                bgArgb = bgArgb,
+                fgArgb = fgArgb,
+                packVersion = iconPackVersion,
+            )
+        }
     }
 
     Box(modifier = modifier.size(size)) {
@@ -171,9 +176,9 @@ fun NotificationBadge(
             Box(
                 modifier = modifier
                     .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
-                    .clip(RoundedCornerShape(50))
+                    .clip(BadgePillShape)
                     .background(accentColor)
-                    .border(1.2.dp, Color.White, RoundedCornerShape(50))
+                    .border(1.2.dp, Color.White, BadgePillShape)
                     .padding(horizontal = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -223,10 +228,20 @@ fun Modifier.draggableTileGesture(
     var isHoldingVisual by remember { mutableStateOf(false) }
 
     return this
-        .scale(if (isHoldingVisual) 0.92f else 1f)
-        .onGloballyPositioned { coords ->
-            itemTopLeftInRoot = coords.positionInRoot()
+        .graphicsLayer {
+            val s = if (isHoldingVisual) 0.92f else 1f
+            scaleX = s
+            scaleY = s
         }
+        .then(
+            if (dragEnabled) {
+                Modifier.onGloballyPositioned { coords ->
+                    itemTopLeftInRoot = coords.positionInRoot()
+                }
+            } else {
+                Modifier
+            },
+        )
         .pointerInput(key) {
             val touchSlop = viewConfiguration.touchSlop
             val longPressMs = 320L
@@ -340,23 +355,14 @@ fun AppIconTile(
     onDragCancel: () -> Unit = {},
 ) {
     val labelColor = if (onWallpaper) Color.White else MaterialTheme.colorScheme.onSurface
-    val labelStyle = MaterialTheme.typography.labelSmall.let { base ->
-        if (onWallpaper) {
-            base.copy(
-                shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.65f),
-                    offset = Offset(0f, 1.5f),
-                    blurRadius = 4f,
-                ),
-            )
-        } else {
-            base
-        }
+    val baseLabelStyle = MaterialTheme.typography.labelSmall
+    val labelStyle = remember(baseLabelStyle, onWallpaper) {
+        if (onWallpaper) baseLabelStyle.copy(shadow = TileLabelShadow) else baseLabelStyle
     }
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(TileContainerShape)
             .draggableTileGesture(
                 key = app.componentKey,
                 dragEnabled = dragEnabled,
@@ -418,8 +424,12 @@ fun FolderIconTile(
     onDragEnd: () -> Unit = {},
     onDragCancel: () -> Unit = {},
 ) {
-    val previewApps = apps.take(4)
+    val previewApps = remember(apps) { apps.take(4) }
     val labelColor = if (onWallpaper) Color.White else MaterialTheme.colorScheme.onSurface
+    val baseLabelStyle = MaterialTheme.typography.labelSmall
+    val labelStyle = remember(baseLabelStyle, onWallpaper) {
+        if (onWallpaper) baseLabelStyle.copy(shadow = TileLabelShadow) else baseLabelStyle
+    }
     val folderBg = if (onWallpaper) {
         Color.White.copy(alpha = 0.22f)
     } else {
@@ -428,7 +438,7 @@ fun FolderIconTile(
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(TileContainerShape)
             .draggableTileGesture(
                 key = folderId,
                 dragEnabled = dragEnabled,
@@ -481,19 +491,7 @@ fun FolderIconTile(
             Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = folderName,
-                style = MaterialTheme.typography.labelSmall.let { base ->
-                    if (onWallpaper) {
-                        base.copy(
-                            shadow = Shadow(
-                                color = Color.Black.copy(alpha = 0.65f),
-                                offset = Offset(0f, 1.5f),
-                                blurRadius = 4f,
-                            ),
-                        )
-                    } else {
-                        base
-                    }
-                },
+                style = labelStyle,
                 color = labelColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

@@ -55,6 +55,7 @@ class IconMemoryCache(
         fgArgb: Int,
         packVersion: Int,
     ): String {
+        if (!themed && packVersion == 0) return componentKey
         return if (themed) {
             "t:$packVersion:$bgArgb:$fgArgb:$componentKey"
         } else {
@@ -108,9 +109,11 @@ class IconMemoryCache(
     }
 
     fun invalidatePackage(packageName: String) {
+        if (cache.size() == 0) return
+        val prefix = "$packageName/"
         val snapshot = cache.snapshot()
         for (key in snapshot.keys) {
-            if (key.contains("$packageName/")) {
+            if (key.startsWith(prefix) || key.contains(prefix)) {
                 cache.remove(key)
             }
         }

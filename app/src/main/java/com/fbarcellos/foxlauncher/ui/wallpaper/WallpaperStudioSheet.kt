@@ -399,7 +399,7 @@ fun WallpaperStudioSheet(
                         } else {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Toque em \"Escolher foto\" em qualquer uma das telas para visualizar lado a lado e ajustar antes de salvar.",
+                                text = "Use o botão \"Escolher foto\" abaixo de cada prévia para selecionar as imagens e ajustar o enquadramento antes de salvar.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -564,8 +564,7 @@ private fun WallpaperPhonePreviewCard(
             }
         }
 
-        // Moldura realista do celular na proporção exata da tela (sem distorcer em retrato/paisagem/tablet)
-        val frameShape = RoundedCornerShape(22.dp)
+        // Moldura realista do celular na proporção exata da tela (apenas preview e ajuste de enquadramento)
         BoxWithConstraints(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
@@ -575,24 +574,21 @@ private fun WallpaperPhonePreviewCard(
                 modifier = Modifier
                     .width(frameWidth)
                     .aspectRatio(screenAspect)
-                    .clip(frameShape)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.surfaceVariant,
-                            MaterialTheme.colorScheme.surface,
+                    .clip(PreviewFrameShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.surfaceVariant,
+                                MaterialTheme.colorScheme.surface,
+                            ),
                         ),
-                    ),
-                )
-                .border(borderWidth, borderColor, frameShape)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {
-                        currentOnFocus()
-                        if (imageBitmap == null) onPickPhoto()
-                    },
-                )
+                    )
+                    .border(borderWidth, borderColor, PreviewFrameShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { currentOnFocus() },
+                    )
                 .then(
                     if (editable && imageBitmap != null) {
                         Modifier.pointerInput(screenAspect, imageBitmap) {
@@ -667,7 +663,7 @@ private fun WallpaperPhonePreviewCard(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Toque para escolher",
+                        text = if (isLockScreen) "Prévia do Bloqueio" else "Prévia da Inicial",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -677,7 +673,7 @@ private fun WallpaperPhonePreviewCard(
 
             // Guias sutis da Tela de Bloqueio ou Tela Inicial (não interceptam gestos)
             if (showGuides) {
-                val textShadow = Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 2f), 6f)
+                val textShadow = PreviewGuideShadow
                 if (isLockScreen) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -791,3 +787,6 @@ private fun WallpaperPhonePreviewCard(
         }
     }
 }
+
+private val PreviewFrameShape = RoundedCornerShape(22.dp)
+private val PreviewGuideShadow = Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 2f), 6f)

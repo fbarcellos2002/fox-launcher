@@ -26,6 +26,9 @@ class AppRepository(
     private val appContext = context.applicationContext
     private val packageManager = appContext.packageManager
     private val selfPackageName = appContext.packageName
+    private val ptBrCollator = Collator.getInstance(Locale.forLanguageTag("pt-BR")).apply {
+        strength = Collator.PRIMARY
+    }
 
     suspend fun loadInstalledApps(): List<AppInfo> = withContext(Dispatchers.IO) {
         val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -40,10 +43,6 @@ class AppRepository(
         } else {
             @Suppress("DEPRECATION")
             packageManager.queryIntentActivities(launcherIntent, 0)
-        }
-
-        val collator = Collator.getInstance(Locale.forLanguageTag("pt-BR")).apply {
-            strength = Collator.PRIMARY
         }
 
         val seenKeys = HashSet<String>(resolved.size)
@@ -70,7 +69,7 @@ class AppRepository(
             )
         }
 
-        apps.sortWith { a, b -> collator.compare(a.label, b.label) }
+        apps.sortWith { a, b -> ptBrCollator.compare(a.label, b.label) }
         apps
     }
 
