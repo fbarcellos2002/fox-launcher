@@ -55,6 +55,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -92,7 +93,7 @@ fun HomeScreen(
     iconCache: IconMemoryCache,
     appWidgetHost: AppWidgetHost,
     appWidgetManager: AppWidgetManager,
-    widgetEditMode: Boolean,
+    editingWidgetStackId: String?,
     hasUpdateAvailable: Boolean,
     interactable: Boolean = true,
     onOpenDrawer: () -> Unit,
@@ -107,9 +108,9 @@ fun HomeScreen(
     onFolderLongClick: (PlacedFolder) -> Unit,
     onAddPage: () -> Unit,
     onAddWidgetToStack: (String) -> Unit,
-    onEnterWidgetEditMode: () -> Unit,
-    onResizeWidgetStack: (String, Int, Int) -> Unit,
-    onMoveWidgetStack: (String, Int, Int, Int) -> Unit,
+    onEnterWidgetEditMode: (stackId: String) -> Unit,
+    onWidgetEditInteraction: () -> Unit,
+    onResizeWidgetStackEdge: (String, Int, Int, Int, Int) -> Unit,
     onRemoveWidgetFromStack: (String, Int) -> Unit,
     onExitWidgetEditMode: () -> Unit,
     onUpdateBadgeClick: () -> Unit,
@@ -267,7 +268,7 @@ fun HomeScreen(
                     }
                 }
 
-                widgetEditMode -> {
+                editingWidgetStackId == "ALL" -> {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
@@ -296,6 +297,27 @@ fun HomeScreen(
                             ) {
                                 Text("Concluir")
                             }
+                        }
+                    }
+                }
+
+                editingWidgetStackId != null -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ) {
+                            Text(
+                                text = "Arraste o widget ou puxe as bordas",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            )
                         }
                     }
                 }
@@ -373,15 +395,25 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .pointerInput(interactable) {
+                            .pointerInput(interactable, editingWidgetStackId) {
                                 detectTapGestures(
+                                    onTap = {
+                                        if (interactable && editingWidgetStackId != null) {
+                                            onExitWidgetEditMode()
+                                        }
+                                    },
                                     onDoubleTap = {
                                         if (interactable && !dragController.isInteractingWithTile) {
-                                            onDoubleTapEmptySpace()
+                                            if (editingWidgetStackId != null) {
+                                                onExitWidgetEditMode()
+                                            } else {
+                                                onDoubleTapEmptySpace()
+                                            }
                                         }
                                     },
                                     onLongPress = {
                                         if (interactable && !dragController.isInteractingWithTile) {
+                                            onExitWidgetEditMode()
                                             onOpenHomeMenu()
                                         }
                                     },
@@ -423,6 +455,9 @@ fun HomeScreen(
                             val rows = settings.homeRows
                             val cellW = maxWidth / cols
                             val cellH = maxHeight / rows
+                            val density = LocalDensity.current
+                            val cellWPx = with(density) { cellW.toPx() }
+                            val cellHPx = with(density) { cellH.toPx() }
                             val iconSize = if (cols >= 5) 48.dp else 54.dp
 
                             // Guia discreto de alinhamento durante o arrasto (sem quadrados nas células vazias)
@@ -612,20 +647,23 @@ fun HomeScreen(
                                     }
 
                                     is PlacedWidgetStack -> {
+                                        val isEditingThis = editingWidgetStackId == "ALL" || editingWidgetStackId == item.id
                                         WidgetStackCard(
                                             stack = item,
                                             appWidgetHost = appWidgetHost,
                                             appWidgetManager = appWidgetManager,
-                                            editMode = widgetEditMode,
-                                            gridColumns = cols,
-                                            gridRows = rows,
+                                            editMode = isEditingThis,
+                                            cellWidthPx = cellWPx,
+                                            cellHeightPx = cellHPx,
                                             onEnterEditMode = {
-                                                if (interactable) onEnterWidgetEditMode()
+                                                if (interactable) onEnterWidgetEditMode(item.id)
                                             },
+                                            onWidgetInteraction = onWidgetEditInteraction,
                                             onHoldChange = { holding ->
                                                 dragController.isHoldingTile = holding
                                             },
                                             onDragStart = { pos ->
+                                                onWidgetEditInteraction()
                                                 dragController.startDrag(
                                                     DragPayload.FromHomeWidget(item),
                                                     pos,
@@ -635,11 +673,9 @@ fun HomeScreen(
                                             onDragEnd = onHomeDragEnd,
                                             onDragCancel = { dragController.cancel() },
                                             onAddToStack = { onAddWidgetToStack(item.id) },
-                                            onResize = { dCols, dRows ->
-                                                onResizeWidgetStack(item.id, dCols, dRows)
-                                            },
-                                            onMove = { dPage, dRow, dCol ->
-                                                onMoveWidgetStack(item.id, dPage, dRow, dCol)
+                                            onResizeEdge = { dL, dT, dR, dB ->
+                                                onWidgetEditInteraction()
+                                                onResizeWidgetStackEdge(item.id, dL, dT, dR, dB)
                                             },
                                             onRemoveWidget = { widgetId ->
                                                 onRemoveWidgetFromStack(item.id, widgetId)

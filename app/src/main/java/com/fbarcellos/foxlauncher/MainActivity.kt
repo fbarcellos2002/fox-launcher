@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -34,6 +35,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.fbarcellos.foxlauncher.data.LauncherPreferences
 import com.fbarcellos.foxlauncher.data.NoteDocumentExporter
 import com.fbarcellos.foxlauncher.data.NoteExportFormat
@@ -60,7 +62,14 @@ import com.fbarcellos.foxlauncher.ui.home.HomeScreen
 import com.fbarcellos.foxlauncher.ui.home.LauncherViewModel
 import com.fbarcellos.foxlauncher.ui.settings.SettingsSheet
 import com.fbarcellos.foxlauncher.ui.theme.FoxLauncherTheme
+import com.fbarcellos.foxlauncher.ui.wallpaper.HomeVideoWallpaperLayer
+import com.fbarcellos.foxlauncher.ui.wallpaper.WallpaperStudioSheet
+import com.fbarcellos.foxlauncher.wallpaper.WallpaperHelper
+import com.fbarcellos.foxlauncher.wallpaper.WallpaperTarget
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private sealed interface OpenFolderTarget {
     data class HomeFolder(val folderId: String) : OpenFolderTarget
@@ -89,6 +98,48 @@ class MainActivity : ComponentActivity() {
 
     private var homeReturnSignal by mutableIntStateOf(0)
     private var permissionRefreshTick by mutableIntStateOf(0)
+    private var selectedWallpaperImageUri by mutableStateOf<Uri?>(null)
+    private var hasSavedVideoWallpaper by mutableStateOf(false)
+    private var videoWallpaperVersion by mutableIntStateOf(0)
+    private var isWallpaperBusy by mutableStateOf(false)
+
+    private val pickWallpaperImageLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            result.data?.data?.let { uri ->
+                selectedWallpaperImageUri = uri
+            }
+        }
+    }
+
+    private val pickWallpaperVideoLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val uri = result.data?.data
+        if (result.resultCode == RESULT_OK && uri != null) {
+            lifecycleScope.launch {
+                isWallpaperBusy = true
+                val copied = WallpaperHelper.copyVideoWallpaper(this@MainActivity, uri)
+                isWallpaperBusy = false
+                if (copied) {
+                    hasSavedVideoWallpaper = true
+                    videoWallpaperVersion++
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Vídeo pronto! Escolha como aplicar abaixo.",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Não foi possível preparar este vídeo.",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+    }
 
     private val createDocumentLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -99,14 +150,20 @@ class MainActivity : ComponentActivity() {
         pendingExportNote = null
         pendingExportFormat = null
         if (result.resultCode == RESULT_OK && uri != null && note != null && format != null) {
-            runCatching {
-                contentResolver.openOutputStream(uri)?.use { out ->
-                    NoteDocumentExporter.writeToStream(note, format, out)
+            lifecycleScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            NoteDocumentExporter.writeToStream(note, format, out)
+                        } != null
+                    }.getOrDefault(false)
                 }
-            }.onSuccess {
-                Toast.makeText(this, "Nota salva (.${format.extension})!", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(this, "Não foi possível salvar o arquivo.", Toast.LENGTH_SHORT).show()
+                val msg = if (ok) {
+                    "Nota salva (.${format.extension})!"
+                } else {
+                    "Não foi possível salvar o arquivo."
+                }
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -141,6 +198,7 @@ class MainActivity : ComponentActivity() {
 
         appWidgetManager = AppWidgetManager.getInstance(applicationContext)
         appWidgetHost = AppWidgetHost(applicationContext, APPWIDGET_HOST_ID)
+        hasSavedVideoWallpaper = WallpaperHelper.hasSavedVideoWallpaper(this)
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -167,12 +225,14 @@ class MainActivity : ComponentActivity() {
 
             var isDrawerOpen by remember { mutableStateOf(false) }
             var isSettingsOpen by remember { mutableStateOf(false) }
+            var isWallpaperStudioOpen by remember { mutableStateOf(false) }
             var openFolderTarget by remember { mutableStateOf<OpenFolderTarget?>(null) }
             var selectedAppAction by remember { mutableStateOf<SelectedAppAction?>(null) }
             var showHomeQuickMenu by remember { mutableStateOf(false) }
             var showWidgetPicker by remember { mutableStateOf(false) }
             var widgetPickerStackId by remember { mutableStateOf<String?>(null) }
-            var widgetEditMode by remember { mutableStateOf(false) }
+            var editingWidgetStackId by remember { mutableStateOf<String?>(null) }
+            var widgetEditInteractionTick by remember { mutableIntStateOf(0) }
             var showUpdateDialog by remember { mutableStateOf(false) }
             var pendingScrollToPage by remember { mutableStateOf<Int?>(null) }
 
@@ -187,8 +247,26 @@ class MainActivity : ComponentActivity() {
             }
 
             val availableUpdate = (uiState.updateState as? UpdateCheckResult.Available)?.release
-            val showDrawerVisibly = isDrawerOpen && !isSettingsOpen && !dragController.isDraggingFromDrawer
-            val hasOverlay = showDrawerVisibly || isSettingsOpen || openFolderTarget != null
+            val showDrawerVisibly = isDrawerOpen && !isSettingsOpen && !isWallpaperStudioOpen && !dragController.isDraggingFromDrawer
+            val hasOverlay = showDrawerVisibly || isSettingsOpen || isWallpaperStudioOpen || openFolderTarget != null
+
+            // Fecha automaticamente a edição rápida de widget quando aberta ao segurar (e não pelo menu)
+            LaunchedEffect(editingWidgetStackId, widgetEditInteractionTick, dragController.isDragging) {
+                val activeId = editingWidgetStackId
+                if (activeId != null && activeId != "ALL" && !dragController.isDragging) {
+                    delay(3800L)
+                    if (editingWidgetStackId == activeId && !dragController.isDragging) {
+                        editingWidgetStackId = null
+                    }
+                }
+            }
+
+            // Fecha a edição rápida de widget se o usuário deslizar para outra página sem estar arrastando
+            LaunchedEffect(homePagerState.currentPage) {
+                if (editingWidgetStackId != null && editingWidgetStackId != "ALL" && !dragController.isDragging) {
+                    editingWidgetStackId = null
+                }
+            }
 
             // Rola para uma página recém-adicionada assim que o DataStore emitir o novo pageCount
             LaunchedEffect(totalPagerPages, pendingScrollToPage) {
@@ -213,11 +291,12 @@ class MainActivity : ComponentActivity() {
                     dragController.cancel()
                     isDrawerOpen = false
                     isSettingsOpen = false
+                    isWallpaperStudioOpen = false
                     openFolderTarget = null
                     selectedAppAction = null
                     showHomeQuickMenu = false
                     showWidgetPicker = false
-                    widgetEditMode = false
+                    editingWidgetStackId = null
                     if (homePagerState.currentPage != mainPagerIndex) {
                         homePagerState.animateScrollToPage(mainPagerIndex)
                     }
@@ -294,25 +373,31 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    is DragPayload.FromHomeWidget -> when {
-                        overRemove -> {
-                            payload.stack.widgetIds.forEach { wId ->
-                                removeAppWidgetFromStack(payload.stack.id, wId)
+                    is DragPayload.FromHomeWidget -> {
+                        when {
+                            overRemove -> {
+                                payload.stack.widgetIds.forEach { wId ->
+                                    removeAppWidgetFromStack(payload.stack.id, wId)
+                                }
+                            }
+                            hoveredCell != null -> {
+                                val cols = uiState.settings.gridColumns
+                                val rows = uiState.settings.homeRows
+                                val spanC = payload.stack.spanCols.coerceIn(1, cols)
+                                val spanR = payload.stack.spanRows.coerceIn(1, rows)
+                                val targetRow = (hoveredCell.first - spanR / 2).coerceIn(0, (rows - spanR).coerceAtLeast(0))
+                                val targetCol = (hoveredCell.second - spanC / 2).coerceIn(0, (cols - spanC).coerceAtLeast(0))
+                                viewModel.moveHomeItemOrMerge(
+                                    itemId = payload.stack.id,
+                                    targetPage = currentLogicalPage,
+                                    targetRow = targetRow,
+                                    targetCol = targetCol,
+                                )
                             }
                         }
-                        hoveredCell != null -> {
-                            val cols = uiState.settings.gridColumns
-                            val rows = uiState.settings.homeRows
-                            val spanC = payload.stack.spanCols.coerceIn(1, cols)
-                            val spanR = payload.stack.spanRows.coerceIn(1, rows)
-                            val targetRow = (hoveredCell.first - spanR / 2).coerceIn(0, (rows - spanR).coerceAtLeast(0))
-                            val targetCol = (hoveredCell.second - spanC / 2).coerceIn(0, (cols - spanC).coerceAtLeast(0))
-                            viewModel.moveHomeItemOrMerge(
-                                itemId = payload.stack.id,
-                                targetPage = currentLogicalPage,
-                                targetRow = targetRow,
-                                targetCol = targetCol,
-                            )
+                        // Se não foi aberto pelo menu "Editar widgets", fecha automaticamente após mover!
+                        if (editingWidgetStackId != "ALL") {
+                            editingWidgetStackId = null
                         }
                     }
                 }
@@ -329,9 +414,10 @@ class MainActivity : ComponentActivity() {
                     showWidgetPicker -> showWidgetPicker = false
                     showHomeQuickMenu -> showHomeQuickMenu = false
                     openFolderTarget != null -> openFolderTarget = null
+                    isWallpaperStudioOpen -> isWallpaperStudioOpen = false
                     isSettingsOpen -> isSettingsOpen = false
                     isDrawerOpen -> isDrawerOpen = false
-                    widgetEditMode -> widgetEditMode = false
+                    editingWidgetStackId != null -> editingWidgetStackId = null
                     homePagerState.currentPage != mainPagerIndex -> {
                         coroutineScope.launch { homePagerState.animateScrollToPage(mainPagerIndex) }
                     }
@@ -355,6 +441,14 @@ class MainActivity : ComponentActivity() {
                             dragController.rootSizePx = Offset(sz.width.toFloat(), sz.height.toFloat())
                         },
                 ) {
+                    if (uiState.settings.homeVideoWallpaperEnabled && hasSavedVideoWallpaper) {
+                        HomeVideoWallpaperLayer(
+                            videoVersion = videoWallpaperVersion,
+                            shouldPlay = !hasOverlay,
+                            modifier = homeBlurModifier,
+                        )
+                    }
+
                     HomeScreen(
                         uiState = uiState,
                         pagerState = homePagerState,
@@ -362,11 +456,11 @@ class MainActivity : ComponentActivity() {
                         iconCache = viewModel.iconCache,
                         appWidgetHost = appWidgetHost,
                         appWidgetManager = appWidgetManager,
-                        widgetEditMode = widgetEditMode,
+                        editingWidgetStackId = editingWidgetStackId,
                         hasUpdateAvailable = availableUpdate != null,
                         interactable = !hasOverlay,
                         onOpenDrawer = {
-                            widgetEditMode = false
+                            editingWidgetStackId = null
                             isDrawerOpen = true
                         },
                         onExpandNotifications = { SystemActions.expandNotificationShade(this@MainActivity) },
@@ -389,11 +483,14 @@ class MainActivity : ComponentActivity() {
                             widgetPickerStackId = stackId
                             showWidgetPicker = true
                         },
-                        onEnterWidgetEditMode = { widgetEditMode = true },
-                        onResizeWidgetStack = viewModel::resizeWidgetStack,
-                        onMoveWidgetStack = viewModel::moveWidgetStack,
+                        onEnterWidgetEditMode = { stackId ->
+                            editingWidgetStackId = stackId
+                            widgetEditInteractionTick++
+                        },
+                        onWidgetEditInteraction = { widgetEditInteractionTick++ },
+                        onResizeWidgetStackEdge = viewModel::resizeWidgetStackEdge,
                         onRemoveWidgetFromStack = ::removeAppWidgetFromStack,
-                        onExitWidgetEditMode = { widgetEditMode = false },
+                        onExitWidgetEditMode = { editingWidgetStackId = null },
                         onUpdateBadgeClick = { showUpdateDialog = true },
                         onHomeDragEnd = ::completeDrag,
                         onCreateNote = viewModel::createNote,
@@ -410,7 +507,7 @@ class MainActivity : ComponentActivity() {
                     )
 
                     AnimatedVisibility(
-                        visible = isDrawerOpen && !isSettingsOpen,
+                        visible = isDrawerOpen && !isSettingsOpen && !isWallpaperStudioOpen,
                         enter = slideInVertically(initialOffsetY = { it / 4 }) + fadeIn(),
                         exit = slideOutVertically(targetOffsetY = { it / 4 }) + fadeOut(),
                     ) {
@@ -451,7 +548,7 @@ class MainActivity : ComponentActivity() {
 
                     val activeFolderTarget = openFolderTarget
                     AnimatedVisibility(
-                        visible = activeFolderTarget != null && !isSettingsOpen,
+                        visible = activeFolderTarget != null && !isSettingsOpen && !isWallpaperStudioOpen,
                         enter = fadeIn(),
                         exit = fadeOut(),
                     ) {
@@ -522,7 +619,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     AnimatedVisibility(
-                        visible = isSettingsOpen,
+                        visible = isSettingsOpen && !isWallpaperStudioOpen,
                         enter = slideInVertically(initialOffsetY = { it / 5 }) + fadeIn(),
                         exit = slideOutVertically(targetOffsetY = { it / 5 }) + fadeOut(),
                     ) {
@@ -561,7 +658,7 @@ class MainActivity : ComponentActivity() {
                                 widgetPickerStackId = null
                                 showWidgetPicker = true
                             },
-                            onToggleWidgetEditMode = { widgetEditMode = true },
+                            onToggleWidgetEditMode = { editingWidgetStackId = "ALL" },
                             onAddHomePage = {
                                 val nextPagerIdx = totalPagerPages
                                     .coerceAtMost(LauncherPreferences.MAX_HOME_PAGES - 1 + mainPagerIndex)
@@ -575,7 +672,10 @@ class MainActivity : ComponentActivity() {
                                 SystemActions.openAccessibilitySettings(this@MainActivity)
                             },
                             onOpenDefaultLauncherSettings = ::promptSetDefaultLauncher,
-                            onOpenWallpaperPicker = { SystemActions.openWallpaperPicker(this@MainActivity) },
+                            onOpenWallpaperPicker = {
+                                isSettingsOpen = false
+                                isWallpaperStudioOpen = true
+                            },
                             onOpenGitHubRepo = {
                                 SystemActions.openUrl(
                                     this@MainActivity,
@@ -583,6 +683,79 @@ class MainActivity : ComponentActivity() {
                                 )
                             },
                             onClose = { isSettingsOpen = false },
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = isWallpaperStudioOpen,
+                        enter = slideInVertically(initialOffsetY = { it / 5 }) + fadeIn(),
+                        exit = slideOutVertically(targetOffsetY = { it / 5 }) + fadeOut(),
+                    ) {
+                        WallpaperStudioSheet(
+                            selectedImageUri = selectedWallpaperImageUri,
+                            hasSavedVideo = hasSavedVideoWallpaper,
+                            videoVersion = videoWallpaperVersion,
+                            homeVideoWallpaperEnabled = uiState.settings.homeVideoWallpaperEnabled,
+                            isBusy = isWallpaperBusy,
+                            onPickImage = ::launchImageWallpaperPicker,
+                            onApplyImage = { uri, target ->
+                                lifecycleScope.launch {
+                                    isWallpaperBusy = true
+                                    val ok = WallpaperHelper.applyImageWallpaper(this@MainActivity, uri, target)
+                                    isWallpaperBusy = false
+                                    if (ok) {
+                                        if (target == WallpaperTarget.HOME || target == WallpaperTarget.BOTH) {
+                                            viewModel.setHomeVideoWallpaperEnabled(false)
+                                        }
+                                        val label = when (target) {
+                                            WallpaperTarget.HOME -> "Tela Inicial"
+                                            WallpaperTarget.LOCK -> "Tela de Bloqueio"
+                                            WallpaperTarget.BOTH -> "Tela Inicial e Bloqueio"
+                                        }
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Papel de parede aplicado ($label)!",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    } else {
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Não foi possível aplicar esta imagem.",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
+                            },
+                            onPickVideo = ::launchVideoWallpaperPicker,
+                            onApplyLiveVideoWallpaper = {
+                                viewModel.setHomeVideoWallpaperEnabled(false)
+                                if (!WallpaperHelper.openLiveWallpaperSetter(this@MainActivity)) {
+                                    viewModel.setHomeVideoWallpaperEnabled(true)
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Live Wallpaper indisponível no sistema — ativado direto no fundo da Home!",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                            },
+                            onToggleHomeVideoWallpaper = { enabled ->
+                                viewModel.setHomeVideoWallpaperEnabled(enabled)
+                            },
+                            onRemoveVideo = {
+                                viewModel.setHomeVideoWallpaperEnabled(false)
+                                WallpaperHelper.removeSavedVideoWallpaper(this@MainActivity)
+                                hasSavedVideoWallpaper = false
+                                videoWallpaperVersion++
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Vídeo removido.",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                            onOpenSystemPickerFallback = {
+                                SystemActions.openWallpaperPicker(this@MainActivity)
+                            },
+                            onClose = { isWallpaperStudioOpen = false },
                         )
                     }
 
@@ -645,7 +818,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onEditWidgets = {
                                 showHomeQuickMenu = false
-                                widgetEditMode = true
+                                editingWidgetStackId = "ALL"
                             },
                             onAddPage = {
                                 showHomeQuickMenu = false
@@ -660,7 +833,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onWallpaper = {
                                 showHomeQuickMenu = false
-                                SystemActions.openWallpaperPicker(this@MainActivity)
+                                isWallpaperStudioOpen = true
                             },
                             onSettings = {
                                 showHomeQuickMenu = false
@@ -748,6 +921,26 @@ class MainActivity : ComponentActivity() {
             } else {
                 cancelPendingWidget()
             }
+        }
+    }
+
+    private fun launchImageWallpaperPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        runCatching { pickWallpaperImageLauncher.launch(intent) }.onFailure {
+            Toast.makeText(this, "Nenhum seletor de imagens disponível.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun launchVideoWallpaperPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "video/*"
+        }
+        runCatching { pickWallpaperVideoLauncher.launch(intent) }.onFailure {
+            Toast.makeText(this, "Nenhum seletor de vídeos disponível.", Toast.LENGTH_SHORT).show()
         }
     }
 

@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
 import com.fbarcellos.foxlauncher.data.model.AppInfo
+import com.fbarcellos.foxlauncher.data.model.ColorSource
 import com.fbarcellos.foxlauncher.data.model.DrawerFolder
 import com.fbarcellos.foxlauncher.data.model.DrawerMode
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
@@ -212,21 +213,35 @@ fun AppDrawerSheet(
     }
 
     val searchBarBlock: @Composable () -> Unit = {
-        DrawerSearchBar(
-            query = searchQuery,
-            sortMode = settings.drawerSortMode,
-            onQueryChange = { searchQuery = it },
-            onSearchSubmit = {
-                searchFilteredApps.firstOrNull()?.let { first -> onAppClick(first) }
-            },
-            onSortModeSelect = onSortModeSelect,
-            onCreateDrawerFolder = {
-                newFolderDraft = ""
-                showNewFolderDialog = true
-            },
-            hasUpdateAvailable = hasUpdateAvailable,
-            onSettingsClick = onSettingsClick,
-        )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (settings.colorSource == ColorSource.AMORZINHO_BLUE) {
+                Text(
+                    text = "Easter Egg - Eu amo você, fia 💙",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+            DrawerSearchBar(
+                query = searchQuery,
+                sortMode = settings.drawerSortMode,
+                onQueryChange = { searchQuery = it },
+                onSearchSubmit = {
+                    searchFilteredApps.firstOrNull()?.let { first -> onAppClick(first) }
+                },
+                onSortModeSelect = onSortModeSelect,
+                onCreateDrawerFolder = {
+                    newFolderDraft = ""
+                    showNewFolderDialog = true
+                },
+                hasUpdateAvailable = hasUpdateAvailable,
+                onSettingsClick = onSettingsClick,
+            )
+        }
     }
 
     // Quando o usuário arrasta um app da gaveta para a Home, deixamos a gaveta invisível (alpha = 0f)

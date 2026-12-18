@@ -10,7 +10,7 @@ plugins {
 val appVersionName = (project.findProperty("versionName") as String?)
     ?.removePrefix("v")
     ?.takeIf { it.isNotBlank() }
-    ?: "1.1.6"
+    ?: "1.2.0"
 
 fun computeVersionCode(version: String): Int {
     val explicit = (project.findProperty("versionCode") as String?)?.toIntOrNull()

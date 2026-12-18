@@ -405,6 +405,11 @@ fun SettingsSheet(
                         onClick = { onColorSourceChange(ColorSource.AMORZINHO_BLUE) },
                         label = { Text("Amorzinho 💙") },
                     )
+                    FilterChip(
+                        selected = settings.colorSource == ColorSource.CRIMSON_MONO,
+                        onClick = { onColorSourceChange(ColorSource.CRIMSON_MONO) },
+                        label = { Text("Vermelho & Preto") },
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))

@@ -34,6 +34,7 @@ enum class ColorSource {
     DYNAMIC_MATERIAL_YOU,
     FOX_ORANGE,
     AMORZINHO_BLUE,
+    CRIMSON_MONO,
 }
 
 enum class LeftPageMode {
@@ -61,5 +62,6 @@ data class LauncherSettings(
     val enableBlur: Boolean = true,
     val showAppLabelsOnHome: Boolean = true,
     val leftPageMode: LeftPageMode = LeftPageMode.NOTES,
+    val homeVideoWallpaperEnabled: Boolean = false,
     val autoCheckUpdates: Boolean = true,
 )

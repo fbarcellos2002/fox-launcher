@@ -282,6 +282,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setEnableBlur(enable: Boolean) = launch { preferences.setEnableBlur(enable) }
     fun setShowAppLabelsOnHome(show: Boolean) = launch { preferences.setShowAppLabelsOnHome(show) }
     fun setLeftPageMode(mode: LeftPageMode) = launch { preferences.setLeftPageMode(mode) }
+    fun setHomeVideoWallpaperEnabled(enabled: Boolean) = launch { preferences.setHomeVideoWallpaperEnabled(enabled) }
     fun setAutoCheckUpdates(enabled: Boolean) = launch { preferences.setAutoCheckUpdates(enabled) }
 
     // --- Bloco de Notas & Tarefas ---
@@ -400,6 +401,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun removeWidgetFromStack(stackId: String, appWidgetId: Int) = launch {
         preferences.removeWidgetFromStack(stackId, appWidgetId)
+    }
+
+    fun resizeWidgetStackEdge(
+        stackId: String,
+        deltaLeft: Int,
+        deltaTop: Int,
+        deltaRight: Int,
+        deltaBottom: Int,
+    ) = launch {
+        preferences.resizeWidgetStackEdge(stackId, deltaLeft, deltaTop, deltaRight, deltaBottom)
     }
 
     fun resizeWidgetStack(stackId: String, deltaCols: Int, deltaRows: Int) = launch {

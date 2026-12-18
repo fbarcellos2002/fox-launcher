@@ -99,6 +99,44 @@ private val AmorzinhoLightColorScheme = lightColorScheme(
     outline = Color(0xFF7185A0),
 )
 
+private val CrimsonDarkColorScheme = darkColorScheme(
+    primary = Color(0xFFE52535),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF4C0910),
+    onPrimaryContainer = Color(0xFFFFDADE),
+    secondary = Color(0xFFEAEAEA),
+    onSecondary = Color(0xFF101010),
+    secondaryContainer = Color(0xFF242424),
+    onSecondaryContainer = Color.White,
+    tertiary = Color(0xFFFF5C6A),
+    background = Color(0xFF090909),
+    onBackground = Color(0xFFFAFAFA),
+    surface = Color(0xFF111111),
+    onSurface = Color(0xFFFAFAFA),
+    surfaceVariant = Color(0xFF1E1E1E),
+    onSurfaceVariant = Color(0xFFD2D2D2),
+    outline = Color(0xFF545454),
+)
+
+private val CrimsonLightColorScheme = lightColorScheme(
+    primary = Color(0xFFC81022),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFDADE),
+    onPrimaryContainer = Color(0xFF3F0008),
+    secondary = Color(0xFF181818),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE8E8E8),
+    onSecondaryContainer = Color(0xFF111111),
+    tertiary = Color(0xFFE52535),
+    background = Color(0xFFFAFAFA),
+    onBackground = Color(0xFF0D0D0D),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF0D0D0D),
+    surfaceVariant = Color(0xFFEEEEEE),
+    onSurfaceVariant = Color(0xFF3B3B3B),
+    outline = Color(0xFF737373),
+)
+
 private val FoxTypography = Typography(
     displayLarge = TextStyle(
         fontSize = 56.sp,
@@ -161,6 +199,7 @@ fun FoxLauncherTheme(
         }
         ColorSource.FOX_ORANGE -> if (darkTheme) FoxDarkColorScheme else FoxLightColorScheme
         ColorSource.AMORZINHO_BLUE -> if (darkTheme) AmorzinhoDarkColorScheme else AmorzinhoLightColorScheme
+        ColorSource.CRIMSON_MONO -> if (darkTheme) CrimsonDarkColorScheme else CrimsonLightColorScheme
     }
 
     val finalScheme = if (themeMode == ThemeMode.AMOLED) {

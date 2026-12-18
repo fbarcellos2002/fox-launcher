@@ -60,6 +60,7 @@ class LauncherPreferences(context: Context) {
         val ENABLE_BLUR = booleanPreferencesKey("enable_blur")
         val SHOW_HOME_LABELS = booleanPreferencesKey("show_home_labels")
         val LEFT_PAGE_MODE = stringPreferencesKey("left_page_mode")
+        val HOME_VIDEO_WALLPAPER_ENABLED = booleanPreferencesKey("home_video_wallpaper_enabled")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
 
         val HOME_PAGE_COUNT = intPreferencesKey("home_page_count")
@@ -97,6 +98,7 @@ class LauncherPreferences(context: Context) {
             enableBlur = prefs[Keys.ENABLE_BLUR] ?: true,
             showAppLabelsOnHome = prefs[Keys.SHOW_HOME_LABELS] ?: true,
             leftPageMode = prefs.enumValue(Keys.LEFT_PAGE_MODE, LeftPageMode.NOTES),
+            homeVideoWallpaperEnabled = prefs[Keys.HOME_VIDEO_WALLPAPER_ENABLED] ?: false,
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
         )
     }
@@ -188,6 +190,7 @@ class LauncherPreferences(context: Context) {
     suspend fun setEnableBlur(enable: Boolean) = editKey(Keys.ENABLE_BLUR, enable)
     suspend fun setShowAppLabelsOnHome(show: Boolean) = editKey(Keys.SHOW_HOME_LABELS, show)
     suspend fun setLeftPageMode(mode: LeftPageMode) = editKey(Keys.LEFT_PAGE_MODE, mode.name)
+    suspend fun setHomeVideoWallpaperEnabled(enabled: Boolean) = editKey(Keys.HOME_VIDEO_WALLPAPER_ENABLED, enabled)
     suspend fun setAutoCheckUpdates(enabled: Boolean) = editKey(Keys.AUTO_CHECK_UPDATES, enabled)
     suspend fun setLastUpdateCheck(timestampMs: Long) = editKey(Keys.LAST_UPDATE_CHECK_MS, timestampMs)
 
@@ -501,6 +504,36 @@ class LauncherPreferences(context: Context) {
             if (it is PlacedWidgetStack && it.id == stackId) {
                 val kept = it.widgetIds.filterNot { id -> id == appWidgetId }
                 if (kept.isEmpty()) null else it.copy(widgetIds = kept)
+            } else {
+                it
+            }
+        }
+        HomeEditResult(updated, pages)
+    }
+
+    suspend fun resizeWidgetStackEdge(
+        stackId: String,
+        deltaLeft: Int,
+        deltaTop: Int,
+        deltaRight: Int,
+        deltaBottom: Int,
+    ) = editHome { items, cols, rows, pages ->
+        val stack = items.firstOrNull { it.id == stackId } as? PlacedWidgetStack ?: return@editHome null
+        val newCol = (stack.col - deltaLeft).coerceIn(0, cols - 1)
+        val newRow = (stack.row - deltaTop).coerceIn(0, rows - 1)
+        val actualDeltaLeft = stack.col - newCol
+        val actualDeltaTop = stack.row - newRow
+        val newCols = (stack.spanCols + actualDeltaLeft + deltaRight).coerceIn(1, cols - newCol)
+        val newRows = (stack.spanRows + actualDeltaTop + deltaBottom).coerceIn(1, rows - newRow)
+        if (newCol == stack.col && newRow == stack.row && newCols == stack.spanCols && newRows == stack.spanRows) {
+            return@editHome null
+        }
+        if (!HomeGridMath.isAreaFree(items, stack.page, newRow, newCol, newCols, newRows, cols, rows, stack.id)) {
+            return@editHome null
+        }
+        val updated = items.map {
+            if (it.id == stackId && it is PlacedWidgetStack) {
+                it.copy(row = newRow, col = newCol, spanCols = newCols, spanRows = newRows)
             } else {
                 it
             }

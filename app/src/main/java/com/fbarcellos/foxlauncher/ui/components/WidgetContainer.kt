@@ -20,11 +20,12 @@ import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -51,9 +52,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.data.model.PlacedWidgetStack
@@ -123,11 +122,13 @@ private class LongPressInterceptFrameLayout(
     }
 }
 
+private enum class ResizeEdge { LEFT, TOP, RIGHT, BOTTOM }
+
 /**
- * Pilha de Widgets estilo One UI (suporta 1 widget ou vários empilhados com deslizamento horizontal):
- * - Segurar qualquer widget ativa o modo edição imediatamente.
- * - No modo edição: arraste o widget diretamente pela tela para mover para qualquer célula ou página,
- *   empilhe outros widgets ou redimensione largura/altura pelas alças visuais.
+ * Pilha de Widgets estilo One UI:
+ * - Segurar qualquer widget ativa a moldura de edição apenas nele.
+ * - Arraste o corpo do widget para mover livremente pela grade ou para outra página.
+ * - Puxe qualquer uma das 4 bordas (esquerda, direita, topo, base) para esticar ou diminuir.
  */
 @Composable
 fun WidgetStackCard(
@@ -135,17 +136,17 @@ fun WidgetStackCard(
     appWidgetHost: AppWidgetHost,
     appWidgetManager: AppWidgetManager,
     editMode: Boolean,
-    gridColumns: Int,
-    gridRows: Int,
+    cellWidthPx: Float,
+    cellHeightPx: Float,
     onEnterEditMode: () -> Unit,
+    onWidgetInteraction: () -> Unit,
     onHoldChange: (Boolean) -> Unit,
     onDragStart: (Offset) -> Unit,
     onDragMove: (Offset) -> Unit,
     onDragEnd: () -> Unit,
     onDragCancel: () -> Unit,
     onAddToStack: () -> Unit,
-    onResize: (deltaCols: Int, deltaRows: Int) -> Unit,
-    onMove: (deltaPage: Int, deltaRow: Int, deltaCol: Int) -> Unit,
+    onResizeEdge: (deltaLeft: Int, deltaTop: Int, deltaRight: Int, deltaBottom: Int) -> Unit,
     onRemoveWidget: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -157,11 +158,15 @@ fun WidgetStackCard(
 
     var cardTopLeftInRoot by remember { mutableStateOf(Offset.Zero) }
     val currentOnEnterEditMode by rememberUpdatedState(onEnterEditMode)
+    val currentOnWidgetInteraction by rememberUpdatedState(onWidgetInteraction)
     val currentOnHoldChange by rememberUpdatedState(onHoldChange)
     val currentOnDragStart by rememberUpdatedState(onDragStart)
     val currentOnDragMove by rememberUpdatedState(onDragMove)
     val currentOnDragEnd by rememberUpdatedState(onDragEnd)
     val currentOnDragCancel by rememberUpdatedState(onDragCancel)
+    val currentOnResizeEdge by rememberUpdatedState(onResizeEdge)
+    val currentCellWidthPx by rememberUpdatedState(cellWidthPx.coerceAtLeast(64f))
+    val currentCellHeightPx by rememberUpdatedState(cellHeightPx.coerceAtLeast(64f))
 
     Box(
         modifier = modifier
@@ -176,7 +181,7 @@ fun WidgetStackCard(
                 .then(
                     if (editMode) {
                         Modifier
-                            .background(Color.Black.copy(alpha = 0.28f))
+                            .background(Color.Black.copy(alpha = 0.22f))
                             .border(2.dp, accentColor, shape)
                     } else {
                         Modifier
@@ -240,18 +245,18 @@ fun WidgetStackCard(
             }
         }
 
-        // Camada de arrasto livre + alças de redimensionamento quando em modo edição
+        // Modo edição: arraste pelo centro para mover + puxe qualquer uma das 4 bordas para redimensionar
         if (editMode) {
-            // Arrastar em qualquer ponto central do widget move livremente pela grade e entre páginas!
+            // Camada central: arrastar move o widget livremente pela grade e entre páginas
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(shape)
-                    .background(Color.Black.copy(alpha = 0.18f))
                     .pointerInput(stack.id) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = true)
                             currentOnHoldChange(true)
+                            currentOnWidgetInteraction()
                             try {
                                 var pointerPos = down.position
                                 val dragChange = awaitTouchSlopOrCancellation(down.id) { change, _ ->
@@ -269,35 +274,72 @@ fun WidgetStackCard(
                                 }
                             } finally {
                                 currentOnHoldChange(false)
+                                currentOnWidgetInteraction()
                             }
                         }
                     },
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color(0xCC161616),
-                ) {
-                    Text(
-                        text = "Arraste para mover",
-                        color = Color.White.copy(alpha = 0.90f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
-            }
+            )
 
-            // Barra superior: Empilhar, trocar página e remover
+            // 4 alças puxáveis nas bordas (esquerda, direita, topo e base)
+            EdgeResizeHandle(
+                edge = ResizeEdge.LEFT,
+                accentColor = accentColor,
+                cellSizePx = currentCellWidthPx,
+                onHoldChange = currentOnHoldChange,
+                onInteraction = currentOnWidgetInteraction,
+                onStep = { step ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    currentOnResizeEdge(step, 0, 0, 0)
+                },
+                modifier = Modifier.align(Alignment.CenterStart),
+            )
+            EdgeResizeHandle(
+                edge = ResizeEdge.RIGHT,
+                accentColor = accentColor,
+                cellSizePx = currentCellWidthPx,
+                onHoldChange = currentOnHoldChange,
+                onInteraction = currentOnWidgetInteraction,
+                onStep = { step ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    currentOnResizeEdge(0, 0, step, 0)
+                },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+            EdgeResizeHandle(
+                edge = ResizeEdge.TOP,
+                accentColor = accentColor,
+                cellSizePx = currentCellHeightPx,
+                onHoldChange = currentOnHoldChange,
+                onInteraction = currentOnWidgetInteraction,
+                onStep = { step ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    currentOnResizeEdge(0, step, 0, 0)
+                },
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+            EdgeResizeHandle(
+                edge = ResizeEdge.BOTTOM,
+                accentColor = accentColor,
+                cellSizePx = currentCellHeightPx,
+                onHoldChange = currentOnHoldChange,
+                onInteraction = currentOnWidgetInteraction,
+                onStep = { step ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    currentOnResizeEdge(0, 0, 0, step)
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+
+            // Ações minimalistas no canto superior direito: Empilhar e Remover
             Surface(
                 shape = RoundedCornerShape(50),
-                color = Color(0xE61C1614),
+                color = Color(0xE6141414),
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 6.dp),
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 6.dp),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -305,12 +347,11 @@ fun WidgetStackCard(
                         iconRes = R.drawable.ic_stack,
                         contentDescription = "Empilhar outro widget",
                         tint = accentColor,
-                        onClick = onAddToStack,
+                        onClick = {
+                            currentOnWidgetInteraction()
+                            onAddToStack()
+                        },
                     )
-                    WidgetMiniTextChip("◀") { onMove(-1, 0, 0) }
-                    WidgetMiniTextChip("▶") { onMove(1, 0, 0) }
-                    WidgetMiniTextChip("↑") { onMove(0, -1, 0) }
-                    WidgetMiniTextChip("↓") { onMove(0, 1, 0) }
                     WidgetMiniChip(
                         iconRes = R.drawable.ic_delete,
                         contentDescription = "Remover widget",
@@ -319,51 +360,88 @@ fun WidgetStackCard(
                     )
                 }
             }
-
-            // Alça lateral direita: ajustar largura em colunas (1..gridColumns)
-            Column(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 4.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xD91C1614))
-                    .padding(3.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                if (stack.spanCols < gridColumns) {
-                    WidgetResizeHandle("+L") { onResize(1, 0) }
-                }
-                if (stack.spanCols > 1) {
-                    WidgetResizeHandle("-L") { onResize(-1, 0) }
-                }
-            }
-
-            // Alça inferior: ajustar altura em linhas (1..gridRows)
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 4.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xD91C1614))
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (stack.spanRows > 1) {
-                    WidgetResizeHandle("-A") { onResize(0, -1) }
-                }
-                Text(
-                    text = "${stack.spanCols}x${stack.spanRows}",
-                    color = Color.White.copy(alpha = 0.85f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (stack.spanRows < gridRows) {
-                    WidgetResizeHandle("+A") { onResize(0, 1) }
-                }
-            }
         }
+    }
+}
+
+@Composable
+private fun EdgeResizeHandle(
+    edge: ResizeEdge,
+    accentColor: Color,
+    cellSizePx: Float,
+    onHoldChange: (Boolean) -> Unit,
+    onInteraction: () -> Unit,
+    onStep: (delta: Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isHorizontalEdge = edge == ResizeEdge.LEFT || edge == ResizeEdge.RIGHT
+    var handleTopLeftInRoot by remember { mutableStateOf(Offset.Zero) }
+    val currentHandleRoot by rememberUpdatedState(handleTopLeftInRoot)
+    val currentCellPx by rememberUpdatedState(cellSizePx)
+    val currentOnHold by rememberUpdatedState(onHoldChange)
+    val currentOnInteraction by rememberUpdatedState(onInteraction)
+    val currentOnStep by rememberUpdatedState(onStep)
+
+    Box(
+        modifier = modifier
+            .onGloballyPositioned { coords -> handleTopLeftInRoot = coords.positionInRoot() }
+            .then(
+                if (isHorizontalEdge) {
+                    Modifier.width(30.dp).height(64.dp)
+                } else {
+                    Modifier.width(68.dp).height(28.dp)
+                },
+            )
+            .pointerInput(edge) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    currentOnHold(true)
+                    currentOnInteraction()
+                    var anchorRootPos = currentHandleRoot + down.position
+                    try {
+                        drag(down.id) { change ->
+                            change.consume()
+                            currentOnInteraction()
+                            val currentRootPos = currentHandleRoot + change.position
+                            val totalDelta = currentRootPos - anchorRootPos
+                            // Positivo = expandir para fora; Negativo = encolher para dentro
+                            val outward = when (edge) {
+                                ResizeEdge.RIGHT -> totalDelta.x
+                                ResizeEdge.LEFT -> -totalDelta.x
+                                ResizeEdge.BOTTOM -> totalDelta.y
+                                ResizeEdge.TOP -> -totalDelta.y
+                            }
+                            val stepPx = currentCellPx * 0.62f
+                            if (outward >= stepPx) {
+                                currentOnStep(+1)
+                                anchorRootPos = currentRootPos
+                            } else if (outward <= -stepPx) {
+                                currentOnStep(-1)
+                                anchorRootPos = currentRootPos
+                            }
+                        }
+                    } finally {
+                        currentOnHold(false)
+                        currentOnInteraction()
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .then(
+                    if (isHorizontalEdge) {
+                        Modifier.width(6.dp).height(32.dp)
+                    } else {
+                        Modifier.width(34.dp).height(6.dp)
+                    },
+                )
+                .clip(RoundedCornerShape(50))
+                .background(accentColor)
+                .border(1.2.dp, Color.White.copy(alpha = 0.90f), RoundedCornerShape(50)),
+        )
     }
 }
 
@@ -456,49 +534,6 @@ private fun WidgetMiniChip(
             contentDescription = contentDescription,
             tint = tint,
             modifier = Modifier.size(16.dp),
-        )
-    }
-}
-
-@Composable
-private fun WidgetMiniTextChip(
-    label: String,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .size(26.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-        )
-    }
-}
-
-@Composable
-private fun WidgetResizeHandle(
-    label: String,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.primary)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 3.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = MaterialTheme.colorScheme.onPrimary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
         )
     }
 }
