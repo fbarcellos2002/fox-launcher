@@ -1,7 +1,6 @@
 package com.fbarcellos.foxlauncher.ui.drawer
 
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -44,25 +43,27 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -77,8 +78,8 @@ import com.fbarcellos.foxlauncher.data.model.LauncherSettings
 import com.fbarcellos.foxlauncher.data.model.SearchBarPosition
 import com.fbarcellos.foxlauncher.ui.components.AppIconTile
 import com.fbarcellos.foxlauncher.ui.components.FolderIconTile
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import java.text.Normalizer
 
 @Immutable
 sealed interface DrawerEntry {
@@ -98,23 +99,20 @@ sealed interface DrawerEntry {
 
 private val ALPHABET_LETTERS = listOf('#') + ('A'..'Z').toList()
 
-private fun firstBucketLetter(label: String): Char {
-    val normalized = Normalizer.normalize(label.trim(), Normalizer.Form.NFD)
-        .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
-    val ch = normalized.firstOrNull()?.uppercaseChar() ?: '#'
-    return if (ch in 'A'..'Z') ch else '#'
-}
-
 @Composable
 fun AppDrawerSheet(
     entries: List<DrawerEntry>,
     allVisibleApps: List<AppInfo>,
+    letterIndexMap: Map<Char, Int>,
     settings: LauncherSettings,
     iconCache: IconMemoryCache,
     iconPackVersion: Int,
     badgeCounts: Map<String, Int>,
     hasUpdateAvailable: Boolean,
     isDraggingToHome: Boolean,
+    drawerProgress: () -> Float,
+    onDrawerDragDelta: (Float) -> Unit,
+    onDrawerDragEnd: (Float) -> Unit,
     onAppClick: (AppInfo) -> Unit,
     onAppLongClick: (AppInfo) -> Unit,
     onFolderClick: (DrawerFolder) -> Unit,
@@ -126,7 +124,6 @@ fun AppDrawerSheet(
     onSortModeSelect: (DrawerSortMode) -> Unit,
     onCreateDrawerFolder: (String) -> Unit,
     onSettingsClick: () -> Unit,
-    onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -136,6 +133,22 @@ fun AppDrawerSheet(
 
     val gridState = rememberLazyGridState()
     val coroutineScope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val currentDrawerProgress by rememberUpdatedState(drawerProgress)
+
+    // Limpa busca, teclado e bolha A-Z automaticamente quando a gaveta termina de fechar (0 recomposições ao abrir)
+    LaunchedEffect(Unit) {
+        snapshotFlow { currentDrawerProgress() <= 0.001f }
+            .distinctUntilChanged()
+            .collect { closed ->
+                if (closed) {
+                    if (searchQuery.isNotEmpty()) searchQuery = ""
+                    activeLetterBubble = null
+                    showNewFolderDialog = false
+                    focusManager.clearFocus(force = true)
+                }
+            }
+    }
 
     val searchFilteredApps = remember(allVisibleApps, searchQuery) {
         val trimmed = searchQuery.trim()
@@ -147,20 +160,6 @@ fun AppDrawerSheet(
                     it.packageName.contains(trimmed, ignoreCase = true)
             }
         }
-    }
-
-    // Mapeia cada letra A-Z para o primeiro índice correspondente na lista da gaveta
-    val letterIndexMap = remember(entries) {
-        val map = LinkedHashMap<Char, Int>()
-        entries.forEachIndexed { index, entry ->
-            if (entry is DrawerEntry.AppEntry) {
-                val bucket = firstBucketLetter(entry.app.label)
-                if (!map.containsKey(bucket)) {
-                    map[bucket] = index
-                }
-            }
-        }
-        map
     }
 
     val config = LocalConfiguration.current
@@ -181,37 +180,23 @@ fun AppDrawerSheet(
         searchQuery.isBlank() &&
         entries.isNotEmpty()
 
-    val dismissThresholdPx = with(LocalDensity.current) { 88.dp.toPx() }
-    var isHoldingTile by remember { mutableStateOf(false) }
-    var pullDownOffsetPx by remember { mutableFloatStateOf(0f) }
-    val animatedPullOffset by animateFloatAsState(
-        targetValue = pullDownOffsetPx,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
-        label = "drawerPullDown",
-    )
-    val blockDrawerGestures by rememberUpdatedState(isDraggingToHome || isHoldingTile)
-    val currentOnDismiss by rememberUpdatedState(onDismiss)
-
-    LaunchedEffect(isDraggingToHome, isHoldingTile) {
-        if (isDraggingToHome || isHoldingTile) {
-            pullDownOffsetPx = 0f
-        }
+    val dragRangePx = with(LocalDensity.current) {
+        (config.screenHeightDp.dp.toPx() * 0.45f).coerceAtLeast(300f)
     }
+    var isHoldingTile by remember { mutableStateOf(false) }
+    val blockDrawerGestures by rememberUpdatedState(isDraggingToHome || isHoldingTile)
+    val currentOnDragDelta by rememberUpdatedState(onDrawerDragDelta)
+    val currentOnDragEnd by rememberUpdatedState(onDrawerDragEnd)
 
-    // Captura arrasto para baixo quando a lista vertical chega ao topo (ou na busca),
-    // mas NUNCA interfere enquanto o usuário segura/arrasta um app para a Tela Inicial!
-    val drawerDismissNestedScroll = remember(dismissThresholdPx) {
+    // Fecha a gaveta acompanhando o dedo 1:1 quando a lista vertical chega ao topo (ou na busca),
+    // sem nunca interferir enquanto o usuário segura/arrasta um app para a Tela Inicial!
+    val drawerDismissNestedScroll = remember(dragRangePx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (blockDrawerGestures) {
-                    pullDownOffsetPx = 0f
-                    return Offset.Zero
-                }
-                if (pullDownOffsetPx > 0f && available.y < 0f) {
-                    val next = (pullDownOffsetPx + available.y).coerceAtLeast(0f)
-                    val consumedY = next - pullDownOffsetPx
-                    pullDownOffsetPx = next
-                    return Offset(0f, consumedY)
+                if (blockDrawerGestures) return Offset.Zero
+                if (currentDrawerProgress() < 0.999f && available.y < 0f) {
+                    currentOnDragDelta(-available.y / dragRangePx)
+                    return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
@@ -222,23 +207,16 @@ fun AppDrawerSheet(
                 source: NestedScrollSource,
             ): Offset {
                 if (source == NestedScrollSource.UserInput && available.y > 0f && !blockDrawerGestures) {
-                    pullDownOffsetPx = (pullDownOffsetPx + available.y)
-                        .coerceAtMost(dismissThresholdPx * 2.4f)
+                    currentOnDragDelta(-available.y / dragRangePx)
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (blockDrawerGestures) {
-                    pullDownOffsetPx = 0f
-                    return Velocity.Zero
-                }
-                if (pullDownOffsetPx > 0f) {
-                    val shouldDismiss = pullDownOffsetPx >= dismissThresholdPx ||
-                        (pullDownOffsetPx > dismissThresholdPx * 0.35f && available.y > 600f)
-                    pullDownOffsetPx = 0f
-                    if (shouldDismiss) currentOnDismiss()
+                if (blockDrawerGestures) return Velocity.Zero
+                if (currentDrawerProgress() < 0.999f) {
+                    currentOnDragEnd(-available.y / dragRangePx)
                     return available
                 }
                 return Velocity.Zero
@@ -254,7 +232,7 @@ fun AppDrawerSheet(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 4.dp),
@@ -283,7 +261,6 @@ fun AppDrawerSheet(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = if (isDraggingToHome) 0f else 1f }
             .clickable(
                 enabled = !isDraggingToHome,
                 interactionSource = remember { MutableInteractionSource() },
@@ -294,32 +271,42 @@ fun AppDrawerSheet(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    translationY = if (isDraggingToHome) 0f else animatedPullOffset * 0.55f
-                }
                 .background(MaterialTheme.colorScheme.background.copy(alpha = scrimAlpha))
                 .nestedScroll(drawerDismissNestedScroll)
-                .pointerInput(dismissThresholdPx) {
+                .pointerInput(dragRangePx) {
+                    val velocityTracker = VelocityTracker()
+                    var draggingDrawer = false
                     detectVerticalDragGestures(
-                        onDragStart = { pullDownOffsetPx = 0f },
-                        onVerticalDrag = { _, dragAmount ->
+                        onDragStart = {
+                            velocityTracker.resetTracking()
+                            draggingDrawer = false
+                        },
+                        onVerticalDrag = { change, dragAmount ->
                             if (blockDrawerGestures) {
-                                pullDownOffsetPx = 0f
+                                draggingDrawer = false
                                 return@detectVerticalDragGestures
                             }
-                            if (dragAmount > 0f || pullDownOffsetPx > 0f) {
-                                pullDownOffsetPx = (pullDownOffsetPx + dragAmount)
-                                    .coerceIn(0f, dismissThresholdPx * 2.4f)
+                            if (draggingDrawer || dragAmount > 0f || currentDrawerProgress() < 0.999f) {
+                                draggingDrawer = true
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                currentOnDragDelta(-dragAmount / dragRangePx)
                             }
                         },
                         onDragEnd = {
-                            val shouldDismiss = pullDownOffsetPx >= dismissThresholdPx
-                            pullDownOffsetPx = 0f
-                            if (shouldDismiss && !blockDrawerGestures) {
-                                currentOnDismiss()
+                            if (draggingDrawer && !blockDrawerGestures) {
+                                val vy = velocityTracker.calculateVelocity().y
+                                draggingDrawer = false
+                                currentOnDragEnd(-vy / dragRangePx)
+                            } else {
+                                draggingDrawer = false
                             }
                         },
-                        onDragCancel = { pullDownOffsetPx = 0f },
+                        onDragCancel = {
+                            if (draggingDrawer) {
+                                draggingDrawer = false
+                                currentOnDragEnd(0f)
+                            }
+                        },
                     )
                 }
                 .statusBarsPadding()
@@ -376,7 +363,11 @@ fun AppDrawerSheet(
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            items(searchFilteredApps, key = { it.componentKey }) { app ->
+                            items(
+                                items = searchFilteredApps,
+                                key = { it.componentKey },
+                                contentType = { 0 },
+                            ) { app ->
                                 AppIconTile(
                                     app = app,
                                     iconCache = iconCache,
@@ -422,7 +413,11 @@ fun AppDrawerSheet(
                                 .weight(1f)
                                 .fillMaxHeight(),
                         ) {
-                            items(entries, key = { it.entryId }) { entry ->
+                            items(
+                                items = entries,
+                                key = { it.entryId },
+                                contentType = { if (it is DrawerEntry.FolderEntry) 1 else 0 },
+                            ) { entry ->
                                 DrawerEntryTile(
                                     entry = entry,
                                     settings = settings,
@@ -518,7 +513,11 @@ fun AppDrawerSheet(
                                 userScrollEnabled = false,
                                 modifier = Modifier.fillMaxSize(),
                             ) {
-                                items(pageEntries, key = { it.entryId }) { entry ->
+                                items(
+                                    items = pageEntries,
+                                    key = { it.entryId },
+                                    contentType = { if (it is DrawerEntry.FolderEntry) 1 else 0 },
+                                ) { entry ->
                                     DrawerEntryTile(
                                         entry = entry,
                                         settings = settings,

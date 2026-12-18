@@ -45,7 +45,17 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.Collator
+import java.text.Normalizer
 import java.util.Locale
+
+private val DIACRITICS_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
+
+private fun firstBucketLetter(label: String): Char {
+    val normalized = Normalizer.normalize(label.trim(), Normalizer.Form.NFD)
+        .replace(DIACRITICS_REGEX, "")
+    val ch = normalized.firstOrNull()?.uppercaseChar() ?: '#'
+    return if (ch in 'A'..'Z') ch else '#'
+}
 
 @Immutable
 data class LauncherUiState(
@@ -53,6 +63,7 @@ data class LauncherUiState(
     val appsByKey: Map<String, AppInfo> = emptyMap(),
     val visibleDrawerApps: List<AppInfo> = emptyList(),
     val drawerEntries: List<DrawerEntry> = emptyList(),
+    val drawerLetterIndexMap: Map<Char, Int> = emptyMap(),
     val hiddenApps: List<AppInfo> = emptyList(),
     val dockApps: List<AppInfo> = emptyList(),
     val homeFolders: List<PlacedFolder> = emptyList(),
@@ -98,6 +109,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val visibleApps: List<AppInfo>,
         val hiddenApps: List<AppInfo>,
         val drawerEntries: List<DrawerEntry>,
+        val drawerLetterIndexMap: Map<Char, Int>,
     )
 
     // Só recalcula a projeção da gaveta quando apps, pastas da gaveta, ocultos ou ordenação mudam —
@@ -120,7 +132,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             hiddenKeys = inputs.hiddenKeys,
             sortMode = sortMode,
         )
-        DrawerProjection(apps, appsByKey, visibleApps, hiddenList, drawerEntries)
+        val letterMap = LinkedHashMap<Char, Int>(27)
+        drawerEntries.forEachIndexed { index, entry ->
+            if (entry is DrawerEntry.AppEntry) {
+                val bucket = firstBucketLetter(entry.app.label)
+                if (!letterMap.containsKey(bucket)) {
+                    letterMap[bucket] = index
+                }
+            }
+        }
+        DrawerProjection(apps, appsByKey, visibleApps, hiddenList, drawerEntries, letterMap)
     }
 
     private data class CoreBundle(
@@ -158,6 +179,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             appsByKey = projection.appsByKey,
             visibleDrawerApps = projection.visibleApps,
             drawerEntries = projection.drawerEntries,
+            drawerLetterIndexMap = projection.drawerLetterIndexMap,
             hiddenApps = projection.hiddenApps,
             dockApps = dockApps,
             homeFolders = homeFolders,
@@ -262,9 +284,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             preferences.pruneUninstalledKeys(apps.map { it.componentKey }.toSet())
         }
 
-        // Pré-aquece ícones da Home, Dock e primeiros apps da Gaveta em paralelo (0ms ao abrir)
+        // Pré-aquece ícones da Home, Dock e primeiras telas da Gaveta em background (0ms ao abrir)
         val appsByKey = apps.associateBy { it.componentKey }
-        val priorityKeys = LinkedHashSet<String>(48)
+        val priorityKeys = LinkedHashSet<String>(96)
         layout.dockKeys.forEach { priorityKeys.add(it) }
         layout.homeItems.forEach { item ->
             when (item) {
@@ -273,9 +295,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 else -> Unit
             }
         }
-        val priorityApps = buildList(48) {
+        val priorityApps = buildList(96) {
             priorityKeys.forEach { key -> appsByKey[key]?.let(::add) }
-            apps.take(28).forEach { app ->
+            apps.take(64).forEach { app ->
                 if (priorityKeys.add(app.componentKey)) add(app)
             }
         }

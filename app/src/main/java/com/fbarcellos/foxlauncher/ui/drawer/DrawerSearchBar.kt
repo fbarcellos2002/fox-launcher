@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
 
+private val SearchBarPillShape = RoundedCornerShape(28.dp)
+
 @Composable
 fun DrawerSearchBar(
     query: String,
@@ -48,19 +50,18 @@ fun DrawerSearchBar(
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val pillShape = RoundedCornerShape(28.dp)
     var showSortMenu by remember { mutableStateOf(false) }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(52.dp)
-            .clip(pillShape)
+            .clip(SearchBarPillShape)
             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.84f))
             .border(
                 width = 0.8.dp,
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                shape = pillShape,
+                shape = SearchBarPillShape,
             )
             .padding(start = 16.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

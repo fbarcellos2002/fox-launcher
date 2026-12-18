@@ -43,6 +43,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -51,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -95,6 +97,8 @@ fun HomeScreen(
     hasUpdateAvailable: Boolean,
     interactable: Boolean = true,
     onOpenDrawer: () -> Unit,
+    onDrawerDragDelta: (Float) -> Unit,
+    onDrawerDragEnd: (Float) -> Unit,
     onExpandNotifications: () -> Unit,
     onOpenHomeMenu: () -> Unit,
     onAppClick: (AppInfo) -> Unit,
@@ -177,28 +181,63 @@ fun HomeScreen(
     }
     val draggedDockAppKey = (dragController.payload as? DragPayload.FromDockApp)?.app?.componentKey
 
+    val currentInteractable by rememberUpdatedState(interactable)
+    val currentIsOnNotesPage by rememberUpdatedState(isOnNotesPage)
+    val currentOnDrawerDragDelta by rememberUpdatedState(onDrawerDragDelta)
+    val currentOnDrawerDragEnd by rememberUpdatedState(onDrawerDragEnd)
+    val currentOnExpandNotifications by rememberUpdatedState(onExpandNotifications)
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(dragController.isInteractingWithTile, interactable, isOnNotesPage) {
+            .pointerInput(Unit) {
+                val velocityTracker = VelocityTracker()
+                var gestureMode = 0 // 0 = neutro, 1 = abrindo gaveta 1:1, -1 = notificações
                 var totalDragY = 0f
-                var triggered = false
                 detectVerticalDragGestures(
                     onDragStart = {
+                        velocityTracker.resetTracking()
+                        gestureMode = 0
                         totalDragY = 0f
-                        triggered = false
                     },
-                    onVerticalDrag = { _, dragAmount ->
-                        if (!interactable || isOnNotesPage || dragController.isInteractingWithTile || triggered) {
+                    onVerticalDrag = { change, dragAmount ->
+                        val dragRangePx = (size.height * 0.45f).coerceAtLeast(300f)
+                        if (gestureMode == 1) {
+                            change.consume()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            currentOnDrawerDragDelta(-dragAmount / dragRangePx)
+                            return@detectVerticalDragGestures
+                        }
+                        if (!currentInteractable || currentIsOnNotesPage || dragController.isInteractingWithTile || gestureMode == -1) {
                             return@detectVerticalDragGestures
                         }
                         totalDragY += dragAmount
-                        if (totalDragY < -85f) {
-                            triggered = true
-                            onOpenDrawer()
-                        } else if (totalDragY > 95f) {
-                            triggered = true
-                            onExpandNotifications()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        if (totalDragY < -6f) {
+                            gestureMode = 1
+                            change.consume()
+                            currentOnDrawerDragDelta(-totalDragY / dragRangePx)
+                        } else if (totalDragY > 80f) {
+                            gestureMode = -1
+                            currentOnExpandNotifications()
+                        }
+                    },
+                    onDragEnd = {
+                        if (gestureMode == 1) {
+                            val dragRangePx = (size.height * 0.45f).coerceAtLeast(300f)
+                            val vy = velocityTracker.calculateVelocity().y
+                            gestureMode = 0
+                            currentOnDrawerDragEnd(-vy / dragRangePx)
+                        } else {
+                            gestureMode = 0
+                        }
+                    },
+                    onDragCancel = {
+                        if (gestureMode == 1) {
+                            gestureMode = 0
+                            currentOnDrawerDragEnd(0f)
+                        } else {
+                            gestureMode = 0
                         }
                     },
                 )

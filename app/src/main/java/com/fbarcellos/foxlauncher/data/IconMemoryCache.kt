@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 
 /**
@@ -29,7 +30,7 @@ class IconMemoryCache(
 
     private val maxCacheKb: Int = run {
         val maxHeapKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt()
-        minOf(maxHeapKb / 16, 10 * 1024).coerceAtLeast(2 * 1024)
+        minOf(maxHeapKb / 16, 12 * 1024).coerceAtLeast(3 * 1024)
     }
 
     private data class CachedIcon(
@@ -101,6 +102,7 @@ class IconMemoryCache(
                     activityName = app.activityName,
                     packVersion = packVersion,
                 )
+                yield()
             }
         }
     }
