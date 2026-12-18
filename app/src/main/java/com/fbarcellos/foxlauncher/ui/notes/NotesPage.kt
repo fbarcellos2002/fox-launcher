@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -31,11 +32,13 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,6 +66,7 @@ import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.data.NoteExportFormat
 import com.fbarcellos.foxlauncher.data.model.QuickNote
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -93,6 +98,8 @@ fun NotesSidePage(
     }
 
     var selectedNoteId by remember { mutableStateOf<String?>(null) }
+    val hubListState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
 
     // Mantém sempre uma nota válida selecionada se existir alguma
     val activeNote = remember(sortedNotes, selectedNoteId) {
@@ -104,10 +111,29 @@ fun NotesSidePage(
         }
     }
 
+    var titleDraft by remember(activeNote?.id) { mutableStateOf(activeNote?.title.orEmpty()) }
+    var contentDraft by remember(activeNote?.id) { mutableStateOf(activeNote?.content.orEmpty()) }
+    var newTaskDraft by remember(activeNote?.id) { mutableStateOf("") }
+
     var showExportMenu by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val dateFormatter = remember { SimpleDateFormat("dd/MM HH:mm", Locale.forLanguageTag("pt-BR")) }
+
+    fun flushDraft() {
+        val current = activeNote ?: return
+        if (titleDraft != current.title || contentDraft != current.content) {
+            onUpdateNote(current.id, titleDraft, contentDraft)
+        }
+    }
+
+    val createAndSelectNote = {
+        flushDraft()
+        onCreateNote { newId ->
+            selectedNoteId = newId
+            coroutineScope.launch { hubListState.animateScrollToItem(0) }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -115,50 +141,60 @@ fun NotesSidePage(
             .imePadding()
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
-        // Cabeçalho + Hubzinho de escolha de nota
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 2.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+        // Cabeçalho com fundo de alto contraste (legível sobre qualquer papel de parede)
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(
-                text = "Notas & Tarefas",
-                style = MaterialTheme.typography.titleLarge,
-                color = Color.White,
-            )
-
-            Button(
-                onClick = { onCreateNote { newId -> selectedNoteId = newId } },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(16.dp),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_add),
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
+                Text(
+                    text = "Notas & Tarefas",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Nova nota", style = MaterialTheme.typography.labelMedium)
+
+                Button(
+                    onClick = createAndSelectNote,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_add),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Nova nota", style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
 
-        // Hub horizontal de seleção rápida de notas
+        // Hub horizontal de seleção rápida de notas (cores explícitas com alto contraste)
         if (sortedNotes.isNotEmpty()) {
             LazyRow(
+                state = hubListState,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(vertical = 6.dp),
+                contentPadding = PaddingValues(vertical = 8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 items(sortedNotes, key = { it.id }) { note ->
                     val isSelected = activeNote?.id == note.id
-                    val displayLabel = note.title.trim()
-                        .ifBlank { note.content.lineSequence().firstOrNull()?.trim().orEmpty() }
+                    val liveTitle = if (isSelected) titleDraft else note.title
+                    val liveContent = if (isSelected) contentDraft else note.content
+                    val displayLabel = liveTitle.trim()
+                        .ifBlank { liveContent.lineSequence().firstOrNull()?.trim().orEmpty() }
                         .ifBlank { note.tasks.firstOrNull()?.text.orEmpty() }
                         .ifBlank { "Sem título" }
                     val prefix = buildString {
@@ -171,12 +207,30 @@ fun NotesSidePage(
 
                     FilterChip(
                         selected = isSelected,
-                        onClick = { selectedNoteId = note.id },
+                        onClick = {
+                            if (selectedNoteId != note.id) {
+                                flushDraft()
+                                selectedNoteId = note.id
+                            }
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                            labelColor = MaterialTheme.colorScheme.onSurface,
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+                            selectedBorderColor = Color.Transparent,
+                        ),
                         label = {
                             Text(
                                 text = "$prefix$displayLabel",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                 modifier = Modifier.widthIn(max = 148.dp),
                             )
                         },
@@ -224,7 +278,7 @@ fun NotesSidePage(
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Button(
-                            onClick = { onCreateNote { newId -> selectedNoteId = newId } },
+                            onClick = createAndSelectNote,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -236,26 +290,26 @@ fun NotesSidePage(
                 }
             }
         } else {
-            // Editor completo da nota selecionada no Hub
-            var titleDraft by remember(activeNote.id) { mutableStateOf(activeNote.title) }
-            var contentDraft by remember(activeNote.id) { mutableStateOf(activeNote.content) }
-            var newTaskDraft by remember(activeNote.id) { mutableStateOf("") }
-
-            // Autosave silencioso (debounce 350ms) sem limite de caracteres + flush ao trocar de nota
+            // Autosave silencioso (debounce 350ms) sem limite de caracteres + flush ao sair
+            val noteDraftSnapshot = remember(activeNote.id) {
+                arrayOf(activeNote.title, activeNote.content)
+            }
+            noteDraftSnapshot[0] = titleDraft
+            noteDraftSnapshot[1] = contentDraft
+            val savedTitle by rememberUpdatedState(activeNote.title)
+            val savedContent by rememberUpdatedState(activeNote.content)
             LaunchedEffect(activeNote.id, titleDraft, contentDraft) {
                 if (titleDraft != activeNote.title || contentDraft != activeNote.content) {
                     delay(350L)
                     onUpdateNote(activeNote.id, titleDraft, contentDraft)
                 }
             }
-            val latestTitle by rememberUpdatedState(titleDraft)
-            val latestContent by rememberUpdatedState(contentDraft)
-            val savedTitle by rememberUpdatedState(activeNote.title)
-            val savedContent by rememberUpdatedState(activeNote.content)
             DisposableEffect(activeNote.id) {
                 onDispose {
-                    if (latestTitle != savedTitle || latestContent != savedContent) {
-                        onUpdateNote(activeNote.id, latestTitle, latestContent)
+                    val t = noteDraftSnapshot[0]
+                    val c = noteDraftSnapshot[1]
+                    if (t != savedTitle || c != savedContent) {
+                        onUpdateNote(activeNote.id, t, c)
                     }
                 }
             }
@@ -463,6 +517,15 @@ fun NotesSidePage(
                                 singleLine = true,
                                 placeholder = { Text("Nova tarefa...") },
                                 shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+                                    cursorColor = MaterialTheme.colorScheme.primary,
+                                ),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                                 keyboardActions = KeyboardActions(
                                     onDone = {
