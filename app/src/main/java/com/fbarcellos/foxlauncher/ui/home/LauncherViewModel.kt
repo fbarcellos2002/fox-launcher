@@ -298,10 +298,37 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleNotePin(id: String) = launch { preferences.toggleNotePin(id) }
     fun deleteNote(id: String) = launch { preferences.deleteNote(id) }
-    fun addTaskToNote(noteId: String, text: String) = launch { preferences.addTaskToNote(noteId, text) }
-    fun toggleNoteTask(noteId: String, taskId: String) = launch { preferences.toggleNoteTask(noteId, taskId) }
-    fun deleteNoteTask(noteId: String, taskId: String) = launch { preferences.deleteNoteTask(noteId, taskId) }
-    fun clearCompletedTasks(noteId: String) = launch { preferences.clearCompletedTasks(noteId) }
+
+    // --- Listas de Tarefas independentes ---
+
+    fun createTaskList(onCreated: (String) -> Unit) = launch {
+        val id = preferences.createTaskList()
+        onCreated(id)
+    }
+
+    fun renameTaskList(listId: String, title: String) = launch {
+        preferences.renameTaskList(listId, title)
+    }
+
+    fun toggleTaskListPin(listId: String) = launch { preferences.toggleTaskListPin(listId) }
+    fun deleteTaskList(listId: String) = launch { preferences.deleteTaskList(listId) }
+
+    fun addTaskToList(listId: String?, text: String, onListResolved: (String) -> Unit = {}) = launch {
+        val resolvedId = preferences.addTaskToList(listId, text)
+        if (resolvedId != null) onListResolved(resolvedId)
+    }
+
+    fun toggleTaskInList(listId: String, taskId: String) = launch {
+        preferences.toggleTaskInList(listId, taskId)
+    }
+
+    fun deleteTaskInList(listId: String, taskId: String) = launch {
+        preferences.deleteTaskInList(listId, taskId)
+    }
+
+    fun clearCompletedTasksInList(listId: String) = launch {
+        preferences.clearCompletedTasksInList(listId)
+    }
 
     // --- Home Multipágina, Drag-and-Drop e Dock ---
 

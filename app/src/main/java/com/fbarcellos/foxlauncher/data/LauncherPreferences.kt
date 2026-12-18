@@ -27,6 +27,7 @@ import com.fbarcellos.foxlauncher.data.model.PlacedFolder
 import com.fbarcellos.foxlauncher.data.model.PlacedWidgetStack
 import com.fbarcellos.foxlauncher.data.model.QuickNote
 import com.fbarcellos.foxlauncher.data.model.SearchBarPosition
+import com.fbarcellos.foxlauncher.data.model.TaskList
 import com.fbarcellos.foxlauncher.data.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -68,6 +69,7 @@ class LauncherPreferences(context: Context) {
         val DRAWER_FOLDERS_JSON = stringPreferencesKey("drawer_folders_json")
         val DRAWER_CUSTOM_ORDER_JSON = stringPreferencesKey("drawer_custom_order_json")
         val NOTES_JSON = stringPreferencesKey("notes_json")
+        val TASK_LISTS_JSON = stringPreferencesKey("task_lists_json")
         val DOCK_APPS_JSON = stringPreferencesKey("dock_apps_json")
         val HIDDEN_APPS = stringSetPreferencesKey("hidden_apps")
         val INITIALIZED = booleanPreferencesKey("layout_initialized")
@@ -108,13 +110,17 @@ class LauncherPreferences(context: Context) {
         val maxPageUsed = (homeItems.maxOfOrNull { it.page } ?: 0) + 1
         val savedPages = (prefs[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, MAX_HOME_PAGES)
 
+        val parsedNotes = parseNotes(prefs[Keys.NOTES_JSON])
+        val parsedTaskLists = resolveTaskLists(prefs, parsedNotes)
+
         HomeLayoutState(
             pageCount = maxOf(savedPages, maxPageUsed).coerceIn(1, MAX_HOME_PAGES),
             dockKeys = parseStringList(prefs[Keys.DOCK_APPS_JSON]),
             homeItems = homeItems,
             drawerFolders = parseDrawerFolders(prefs[Keys.DRAWER_FOLDERS_JSON]),
             drawerCustomOrder = parseStringList(prefs[Keys.DRAWER_CUSTOM_ORDER_JSON]),
-            notes = parseNotes(prefs[Keys.NOTES_JSON]),
+            notes = parsedNotes,
+            taskLists = parsedTaskLists,
             hiddenKeys = prefs[Keys.HIDDEN_APPS] ?: emptySet(),
             initialized = prefs[Keys.INITIALIZED] ?: false,
         )
@@ -729,8 +735,149 @@ class LauncherPreferences(context: Context) {
 
     suspend fun deleteNote(noteId: String) {
         dataStore.edit { prefs ->
-            val list = parseNotes(prefs[Keys.NOTES_JSON]).filterNot { it.id == noteId }
+            val currentNotes = parseNotes(prefs[Keys.NOTES_JSON])
+            if (prefs[Keys.TASK_LISTS_JSON] == null) {
+                val migrated = resolveTaskLists(prefs, currentNotes)
+                if (migrated.isNotEmpty()) {
+                    prefs[Keys.TASK_LISTS_JSON] = encodeTaskLists(migrated)
+                }
+            }
+            val list = currentNotes.filterNot { it.id == noteId }
             prefs[Keys.NOTES_JSON] = encodeNotes(list)
+        }
+    }
+
+    // --- Listas de Tarefas independentes (separadas das notas!) ---
+
+    suspend fun createTaskList(title: String = ""): String {
+        val newId = UUID.randomUUID().toString()
+        dataStore.edit { prefs ->
+            val current = resolveTaskLists(prefs, parseNotes(prefs[Keys.NOTES_JSON])).toMutableList()
+            current.add(
+                0,
+                TaskList(
+                    id = newId,
+                    title = title.trim(),
+                    tasks = emptyList(),
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+            prefs[Keys.TASK_LISTS_JSON] = encodeTaskLists(current)
+        }
+        return newId
+    }
+
+    suspend fun renameTaskList(listId: String, title: String) {
+        dataStore.edit { prefs ->
+            val current = resolveTaskLists(prefs, parseNotes(prefs[Keys.NOTES_JSON])).map { list ->
+                if (list.id == listId) {
+                    list.copy(title = title, updatedAt = System.currentTimeMillis())
+                } else {
+                    list
+                }
+            }
+            prefs[Keys.TASK_LISTS_JSON] = encodeTaskLists(current)
+        }
+    }
+
+    suspend fun toggleTaskListPin(listId: String) {
+        dataStore.edit { prefs ->
+            val current = resolveTaskLists(prefs, parseNotes(prefs[Keys.NOTES_JSON])).map { list ->
+                if (list.id == listId) list.copy(pinned = !list.pinned) else list
+            }
+            prefs[Keys.TASK_LISTS_JSON] = encodeTaskLists(current)
+        }
+    }
+
+    suspend fun deleteTaskList(listId: String) {
+        dataStore.edit { prefs ->
+            val current = resolveTaskLists(prefs, parseNotes(prefs[Keys.NOTES_JSON]))
+                .filterNot { it.id == listId }
+            prefs[Keys.TASK_LISTS_JSON] = encodeTaskLists(current)
+        }
+    }
+
+    suspend fun addTaskToList(listId: String?, text: String): String? {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return null
+        var targetId = listId
+        dataStore.edit { prefs ->
+            val current = resolveTaskLists(prefs, parseNotes(prefs[Keys.NOTES_JSON])).toMutableList()
+            val newTask = NoteTask(
+                id = UUID.randomUUID().toString(),
+                text = trimmed,
+                done = false,
+            )
+            val idx = if (targetId != null) current.indexOfFirst { it.id == targetId } else -1
+            if (idx >= 0) {
+                val existing = current[idx]
+                current[idx] = existing.copy(
+                    tasks = existing.tasks + newTask,
+                    updatedAt = System.currentTimeMillis(),
+                )
+            } else {
+                val createdId = UUID.randomUUID().toString()
+                targetId = createdId
+                current.add(
+                    0,
+                    TaskList(
+                        id = createdId,
+                        title = "Minhas tarefas",
+                        tasks = listOf(newTask),
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            prefs[Keys.TASK_LISTS_JSON] = encodeTaskLists(current)
+        }
+        return targetId
+    }
+
+    suspend fun toggleTaskInList(listId: String, taskId: String) {
+        dataStore.edit { prefs ->
+            val current = resolveTaskLists(prefs, parseNotes(prefs[Keys.NOTES_JSON])).map { list ->
+                if (list.id == listId) {
+                    list.copy(
+                        tasks = list.tasks.map { t -> if (t.id == taskId) t.copy(done = !t.done) else t },
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                } else {
+                    list
+                }
+            }
+            prefs[Keys.TASK_LISTS_JSON] = encodeTaskLists(current)
+        }
+    }
+
+    suspend fun deleteTaskInList(listId: String, taskId: String) {
+        dataStore.edit { prefs ->
+            val current = resolveTaskLists(prefs, parseNotes(prefs[Keys.NOTES_JSON])).map { list ->
+                if (list.id == listId) {
+                    list.copy(
+                        tasks = list.tasks.filterNot { it.id == taskId },
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                } else {
+                    list
+                }
+            }
+            prefs[Keys.TASK_LISTS_JSON] = encodeTaskLists(current)
+        }
+    }
+
+    suspend fun clearCompletedTasksInList(listId: String) {
+        dataStore.edit { prefs ->
+            val current = resolveTaskLists(prefs, parseNotes(prefs[Keys.NOTES_JSON])).map { list ->
+                if (list.id == listId) {
+                    list.copy(
+                        tasks = list.tasks.filterNot { it.done },
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                } else {
+                    list
+                }
+            }
+            prefs[Keys.TASK_LISTS_JSON] = encodeTaskLists(current)
         }
     }
 
@@ -1047,6 +1194,84 @@ class LauncherPreferences(context: Context) {
                     put("tasks", tasksArr)
                     put("updatedAt", note.updatedAt)
                     put("pinned", note.pinned)
+                },
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun resolveTaskLists(prefs: Preferences, existingNotes: List<QuickNote>): List<TaskList> {
+        val raw = prefs[Keys.TASK_LISTS_JSON]
+        if (raw != null) return parseTaskLists(raw)
+        // Migração transparente: se existiam tarefas dentro de notas antigas (v1.1.x), preserva-as separadas
+        val legacy = existingNotes.filter { it.tasks.isNotEmpty() }
+        if (legacy.isEmpty()) return emptyList()
+        return legacy.map { note ->
+            TaskList(
+                id = "migrated_${note.id}",
+                title = note.title.ifBlank { "Tarefas" },
+                tasks = note.tasks,
+                updatedAt = note.updatedAt,
+                pinned = note.pinned,
+            )
+        }
+    }
+
+    private fun parseTaskLists(json: String?): List<TaskList> {
+        if (json.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val tasksArr = obj.optJSONArray("tasks")
+                    val tasks = buildList {
+                        if (tasksArr != null) {
+                            for (k in 0 until tasksArr.length()) {
+                                val tObj = tasksArr.optJSONObject(k) ?: continue
+                                val tId = tObj.optString("id").ifBlank { UUID.randomUUID().toString() }
+                                val tText = tObj.optString("text")
+                                if (tText.isNotBlank()) {
+                                    add(NoteTask(id = tId, text = tText, done = tObj.optBoolean("done", false)))
+                                }
+                            }
+                        }
+                    }
+                    add(
+                        TaskList(
+                            id = id,
+                            title = obj.optString("title", ""),
+                            tasks = tasks,
+                            updatedAt = obj.optLong("updatedAt", 0L),
+                            pinned = obj.optBoolean("pinned", false),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeTaskLists(lists: List<TaskList>): String {
+        val arr = JSONArray()
+        for (list in lists) {
+            val tasksArr = JSONArray()
+            for (task in list.tasks) {
+                tasksArr.put(
+                    JSONObject().apply {
+                        put("id", task.id)
+                        put("text", task.text)
+                        put("done", task.done)
+                    },
+                )
+            }
+            arr.put(
+                JSONObject().apply {
+                    put("id", list.id)
+                    put("title", list.title)
+                    put("tasks", tasksArr)
+                    put("updatedAt", list.updatedAt)
+                    put("pinned", list.pinned)
                 },
             )
         }

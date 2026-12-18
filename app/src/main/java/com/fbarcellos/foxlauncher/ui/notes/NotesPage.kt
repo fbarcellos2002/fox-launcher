@@ -65,43 +65,53 @@ import androidx.compose.ui.unit.dp
 import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.data.NoteExportFormat
 import com.fbarcellos.foxlauncher.data.model.QuickNote
+import com.fbarcellos.foxlauncher.data.model.TaskList
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private enum class SidePanelTab { NOTES, TASKS }
+
 /**
- * Painel esquerdo de Bloco de Notas & Tarefas com:
- * - Hub rápido no topo para alternar/criar notas
- * - Editor livre sem limite de caracteres com salvamento automático
- * - Lista de tarefas (checklist) integrada em qualquer nota
- * - Exportação nativa (.txt, .doc, .pdf) e Impressão (PrintManager)
+ * Painel esquerdo separado em duas abas totalmente independentes:
+ * - Notas: Hub rápido de notas, editor livre sem limite de caracteres, exportar (.txt/.doc/.pdf) e imprimir.
+ * - Tarefas: Hub rápido de listas de tarefas independentes (apagar notas nunca apaga tarefas!),
+ *   checkboxes, contador, limpar concluídas, exportar (.txt/.doc/.pdf) e imprimir.
  */
 @Composable
 fun NotesSidePage(
     notes: List<QuickNote>,
+    taskLists: List<TaskList>,
     onCreateNote: (onCreated: (String) -> Unit) -> Unit,
     onUpdateNote: (id: String, title: String, content: String) -> Unit,
-    onTogglePin: (id: String) -> Unit,
+    onToggleNotePin: (id: String) -> Unit,
     onDeleteNote: (id: String) -> Unit,
-    onAddTask: (noteId: String, text: String) -> Unit,
-    onToggleTask: (noteId: String, taskId: String) -> Unit,
-    onDeleteTask: (noteId: String, taskId: String) -> Unit,
-    onClearCompletedTasks: (noteId: String) -> Unit,
+    onCreateTaskList: (onCreated: (String) -> Unit) -> Unit,
+    onRenameTaskList: (listId: String, title: String) -> Unit,
+    onToggleTaskListPin: (listId: String) -> Unit,
+    onDeleteTaskList: (listId: String) -> Unit,
+    onAddTaskToList: (listId: String?, text: String, onListResolved: (String) -> Unit) -> Unit,
+    onToggleTaskInList: (listId: String, taskId: String) -> Unit,
+    onDeleteTaskInList: (listId: String, taskId: String) -> Unit,
+    onClearCompletedTasksInList: (listId: String) -> Unit,
     onExportNote: (QuickNote, NoteExportFormat) -> Unit,
     onPrintNote: (QuickNote) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var activeTab by remember { mutableStateOf(SidePanelTab.NOTES) }
+
     val sortedNotes = remember(notes) {
         notes.sortedWith(compareByDescending<QuickNote> { it.pinned }.thenByDescending { it.updatedAt })
     }
+    val sortedTaskLists = remember(taskLists) {
+        taskLists.sortedWith(compareByDescending<TaskList> { it.pinned }.thenByDescending { it.updatedAt })
+    }
 
     var selectedNoteId by remember { mutableStateOf<String?>(null) }
-    val hubListState = rememberLazyListState()
-    val coroutineScope = rememberCoroutineScope()
+    var selectedTaskListId by remember { mutableStateOf<String?>(null) }
 
-    // Mantém sempre uma nota válida selecionada se existir alguma
     val activeNote = remember(sortedNotes, selectedNoteId) {
         sortedNotes.firstOrNull { it.id == selectedNoteId } ?: sortedNotes.firstOrNull()
     }
@@ -111,27 +121,56 @@ fun NotesSidePage(
         }
     }
 
+    val activeTaskList = remember(sortedTaskLists, selectedTaskListId) {
+        sortedTaskLists.firstOrNull { it.id == selectedTaskListId } ?: sortedTaskLists.firstOrNull()
+    }
+    LaunchedEffect(activeTaskList?.id) {
+        if (activeTaskList != null && selectedTaskListId != activeTaskList.id) {
+            selectedTaskListId = activeTaskList.id
+        }
+    }
+
+    val notesHubState = rememberLazyListState()
+    val tasksHubState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+
     var titleDraft by remember(activeNote?.id) { mutableStateOf(activeNote?.title.orEmpty()) }
     var contentDraft by remember(activeNote?.id) { mutableStateOf(activeNote?.content.orEmpty()) }
-    var newTaskDraft by remember(activeNote?.id) { mutableStateOf("") }
 
-    var showExportMenu by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var taskListTitleDraft by remember(activeTaskList?.id) { mutableStateOf(activeTaskList?.title.orEmpty()) }
+    var newTaskDraft by remember(activeTaskList?.id) { mutableStateOf("") }
 
     val dateFormatter = remember { SimpleDateFormat("dd/MM HH:mm", Locale.forLanguageTag("pt-BR")) }
 
-    fun flushDraft() {
+    fun flushNoteDraft() {
         val current = activeNote ?: return
         if (titleDraft != current.title || contentDraft != current.content) {
             onUpdateNote(current.id, titleDraft, contentDraft)
         }
     }
 
+    fun flushTaskTitleDraft() {
+        val current = activeTaskList ?: return
+        if (taskListTitleDraft != current.title) {
+            onRenameTaskList(current.id, taskListTitleDraft)
+        }
+    }
+
     val createAndSelectNote = {
-        flushDraft()
+        flushNoteDraft()
+        activeTab = SidePanelTab.NOTES
         onCreateNote { newId ->
             selectedNoteId = newId
-            coroutineScope.launch { hubListState.animateScrollToItem(0) }
+            coroutineScope.launch { notesHubState.animateScrollToItem(0) }
+        }
+    }
+
+    val createAndSelectTaskList = {
+        flushTaskTitleDraft()
+        activeTab = SidePanelTab.TASKS
+        onCreateTaskList { newId ->
+            selectedTaskListId = newId
+            coroutineScope.launch { tasksHubState.animateScrollToItem(0) }
         }
     }
 
@@ -141,33 +180,58 @@ fun NotesSidePage(
             .imePadding()
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
-        // Cabeçalho com fundo de alto contraste (legível sobre qualquer papel de parede)
+        // Cabeçalho com seletor independente Notas | Tarefas + botão criar do tipo ativo
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
             contentColor = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Notas & Tarefas",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                // Abas Notas | Tarefas
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TabPillButton(
+                        label = "Notas",
+                        count = sortedNotes.size,
+                        selected = activeTab == SidePanelTab.NOTES,
+                        onClick = {
+                            if (activeTab != SidePanelTab.NOTES) {
+                                flushTaskTitleDraft()
+                                activeTab = SidePanelTab.NOTES
+                            }
+                        },
+                    )
+                    TabPillButton(
+                        label = "Tarefas",
+                        count = sortedTaskLists.sumOf { l -> l.tasks.count { !it.done } },
+                        selected = activeTab == SidePanelTab.TASKS,
+                        onClick = {
+                            if (activeTab != SidePanelTab.TASKS) {
+                                flushNoteDraft()
+                                activeTab = SidePanelTab.TASKS
+                            }
+                        },
+                    )
+                }
 
                 Button(
-                    onClick = createAndSelectNote,
+                    onClick = {
+                        if (activeTab == SidePanelTab.NOTES) createAndSelectNote() else createAndSelectTaskList()
+                    },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(16.dp),
                 ) {
                     Icon(
@@ -175,13 +239,130 @@ fun NotesSidePage(
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Nova nota", style = MaterialTheme.typography.labelMedium)
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = if (activeTab == SidePanelTab.NOTES) "Nota" else "Lista",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
             }
         }
 
-        // Hub horizontal de seleção rápida de notas (cores explícitas com alto contraste)
+        if (activeTab == SidePanelTab.NOTES) {
+            NotesTabContent(
+                sortedNotes = sortedNotes,
+                activeNote = activeNote,
+                hubListState = notesHubState,
+                titleDraft = titleDraft,
+                contentDraft = contentDraft,
+                dateFormatter = dateFormatter,
+                onTitleChange = { titleDraft = it },
+                onContentChange = { contentDraft = it },
+                onSelectNote = { id ->
+                    if (selectedNoteId != id) {
+                        flushNoteDraft()
+                        selectedNoteId = id
+                    }
+                },
+                onCreateNote = createAndSelectNote,
+                onUpdateNote = onUpdateNote,
+                onTogglePin = onToggleNotePin,
+                onDeleteNote = onDeleteNote,
+                onExportNote = onExportNote,
+                onPrintNote = onPrintNote,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            TasksTabContent(
+                sortedTaskLists = sortedTaskLists,
+                activeTaskList = activeTaskList,
+                hubListState = tasksHubState,
+                titleDraft = taskListTitleDraft,
+                newTaskDraft = newTaskDraft,
+                dateFormatter = dateFormatter,
+                onTitleChange = { taskListTitleDraft = it },
+                onNewTaskChange = { newTaskDraft = it },
+                onSelectTaskList = { id ->
+                    if (selectedTaskListId != id) {
+                        flushTaskTitleDraft()
+                        selectedTaskListId = id
+                    }
+                },
+                onRenameTaskList = onRenameTaskList,
+                onTogglePin = onToggleTaskListPin,
+                onDeleteTaskList = onDeleteTaskList,
+                onAddTask = { text ->
+                    onAddTaskToList(activeTaskList?.id, text) { resolvedId ->
+                        selectedTaskListId = resolvedId
+                    }
+                    newTaskDraft = ""
+                },
+                onToggleTask = onToggleTaskInList,
+                onDeleteTask = onDeleteTaskInList,
+                onClearCompleted = onClearCompletedTasksInList,
+                onExportList = { list, format -> onExportNote(list.asExportableNote(), format) },
+                onPrintList = { list -> onPrintNote(list.asExportableNote()) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TabPillButton(
+    label: String,
+    count: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            Color.Transparent
+        },
+        contentColor = if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Text(
+            text = if (count > 0) "$label ($count)" else label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+        )
+    }
+}
+
+@Composable
+private fun NotesTabContent(
+    sortedNotes: List<QuickNote>,
+    activeNote: QuickNote?,
+    hubListState: androidx.compose.foundation.lazy.LazyListState,
+    titleDraft: String,
+    contentDraft: String,
+    dateFormatter: SimpleDateFormat,
+    onTitleChange: (String) -> Unit,
+    onContentChange: (String) -> Unit,
+    onSelectNote: (String) -> Unit,
+    onCreateNote: () -> Unit,
+    onUpdateNote: (String, String, String) -> Unit,
+    onTogglePin: (String) -> Unit,
+    onDeleteNote: (String) -> Unit,
+    onExportNote: (QuickNote, NoteExportFormat) -> Unit,
+    onPrintNote: (QuickNote) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showExportMenu by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    Column(modifier = modifier.fillMaxWidth()) {
         if (sortedNotes.isNotEmpty()) {
             LazyRow(
                 state = hubListState,
@@ -195,54 +376,21 @@ fun NotesSidePage(
                     val liveContent = if (isSelected) contentDraft else note.content
                     val displayLabel = liveTitle.trim()
                         .ifBlank { liveContent.lineSequence().firstOrNull()?.trim().orEmpty() }
-                        .ifBlank { note.tasks.firstOrNull()?.text.orEmpty() }
                         .ifBlank { "Sem título" }
-                    val prefix = buildString {
-                        if (note.pinned) append("★ ")
-                        if (note.tasks.isNotEmpty()) {
-                            val done = note.tasks.count { it.done }
-                            append("[$done/${note.tasks.size}] ")
-                        }
-                    }
+                    val prefix = if (note.pinned) "★ " else ""
 
-                    FilterChip(
+                    HubChip(
+                        label = "$prefix$displayLabel",
                         selected = isSelected,
-                        onClick = {
-                            if (selectedNoteId != note.id) {
-                                flushDraft()
-                                selectedNoteId = note.id
-                            }
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                            labelColor = MaterialTheme.colorScheme.onSurface,
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected,
-                            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
-                            selectedBorderColor = Color.Transparent,
-                        ),
-                        label = {
-                            Text(
-                                text = "$prefix$displayLabel",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                modifier = Modifier.widthIn(max = 148.dp),
-                            )
-                        },
+                        onClick = { onSelectNote(note.id) },
                     )
                 }
             }
+        } else {
+            Spacer(modifier = Modifier.height(10.dp))
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-
         if (activeNote == null) {
-            // Estado vazio acolhedor
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -251,7 +399,7 @@ fun NotesSidePage(
             ) {
                 Surface(
                     shape = RoundedCornerShape(26.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.fillMaxWidth(0.92f),
                 ) {
@@ -266,19 +414,16 @@ fun NotesSidePage(
                             modifier = Modifier.size(34.dp),
                         )
                         Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = "Seu bloco de notas pessoal",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
+                        Text("Suas notas pessoais", style = MaterialTheme.typography.titleMedium)
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Crie notas sem limite de caracteres, listas de tarefas, salve em TXT/DOC/PDF ou imprima direto daqui.",
+                            text = "Escreva sem limite de caracteres, baixe em TXT, DOC ou PDF e imprima direto daqui. Suas tarefas ficam separadas na aba Tarefas.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Button(
-                            onClick = createAndSelectNote,
+                            onClick = onCreateNote,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -290,7 +435,6 @@ fun NotesSidePage(
                 }
             }
         } else {
-            // Autosave silencioso (debounce 350ms) sem limite de caracteres + flush ao sair
             val noteDraftSnapshot = remember(activeNote.id) {
                 arrayOf(activeNote.title, activeNote.content)
             }
@@ -298,6 +442,7 @@ fun NotesSidePage(
             noteDraftSnapshot[1] = contentDraft
             val savedTitle by rememberUpdatedState(activeNote.title)
             val savedContent by rememberUpdatedState(activeNote.content)
+
             LaunchedEffect(activeNote.id, titleDraft, contentDraft) {
                 if (titleDraft != activeNote.title || contentDraft != activeNote.content) {
                     delay(350L)
@@ -314,11 +459,7 @@ fun NotesSidePage(
                 }
             }
 
-            val currentSnapshot = activeNote.copy(
-                title = titleDraft,
-                content = contentDraft,
-            )
-            val completedCount = activeNote.tasks.count { it.done }
+            val exportSnapshot = activeNote.copy(title = titleDraft, content = contentDraft, tasks = emptyList())
 
             Surface(
                 shape = RoundedCornerShape(26.dp),
@@ -329,7 +470,6 @@ fun NotesSidePage(
                     .fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    // Barra superior de ações da nota (data, fixar, baixar/imprimir, excluir)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -337,16 +477,14 @@ fun NotesSidePage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${contentDraft.length} caracteres • ${dateFormatter.format(Date(activeNote.updatedAt))}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-
+                        Text(
+                            text = "${contentDraft.length} caracteres • ${dateFormatter.format(Date(activeNote.updatedAt))}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(
                                 onClick = { onTogglePin(activeNote.id) },
@@ -357,55 +495,18 @@ fun NotesSidePage(
                                     style = MaterialTheme.typography.labelMedium,
                                 )
                             }
-
-                            Box {
-                                IconButton(onClick = { showExportMenu = true }) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_update),
-                                        contentDescription = "Baixar ou imprimir nota",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showExportMenu,
-                                    onDismissRequest = { showExportMenu = false },
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text("Baixar como Texto (.txt)") },
-                                        onClick = {
-                                            showExportMenu = false
-                                            onUpdateNote(activeNote.id, titleDraft, contentDraft)
-                                            onExportNote(currentSnapshot, NoteExportFormat.TXT)
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Baixar como Documento (.doc)") },
-                                        onClick = {
-                                            showExportMenu = false
-                                            onUpdateNote(activeNote.id, titleDraft, contentDraft)
-                                            onExportNote(currentSnapshot, NoteExportFormat.DOC)
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Baixar como PDF (.pdf)") },
-                                        onClick = {
-                                            showExportMenu = false
-                                            onUpdateNote(activeNote.id, titleDraft, contentDraft)
-                                            onExportNote(currentSnapshot, NoteExportFormat.PDF)
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Imprimir nota") },
-                                        onClick = {
-                                            showExportMenu = false
-                                            onUpdateNote(activeNote.id, titleDraft, contentDraft)
-                                            onPrintNote(currentSnapshot)
-                                        },
-                                    )
-                                }
-                            }
-
+                            ExportPrintMenuButton(
+                                expanded = showExportMenu,
+                                onExpandedChange = { showExportMenu = it },
+                                onExport = { fmt ->
+                                    onUpdateNote(activeNote.id, titleDraft, contentDraft)
+                                    onExportNote(exportSnapshot, fmt)
+                                },
+                                onPrint = {
+                                    onUpdateNote(activeNote.id, titleDraft, contentDraft)
+                                    onPrintNote(exportSnapshot)
+                                },
+                            )
                             IconButton(onClick = { showDeleteConfirm = true }) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_delete),
@@ -419,7 +520,6 @@ fun NotesSidePage(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
 
-                    // Área rolável da nota: Título + Texto livre (sem limite!) + Tarefas
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -427,7 +527,6 @@ fun NotesSidePage(
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                     ) {
-                        // Campo de Título
                         Box(modifier = Modifier.fillMaxWidth()) {
                             if (titleDraft.isEmpty()) {
                                 Text(
@@ -438,7 +537,7 @@ fun NotesSidePage(
                             }
                             BasicTextField(
                                 value = titleDraft,
-                                onValueChange = { titleDraft = it },
+                                onValueChange = onTitleChange,
                                 singleLine = true,
                                 textStyle = MaterialTheme.typography.titleLarge.copy(
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -448,13 +547,12 @@ fun NotesSidePage(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
 
-                        // Campo de texto livre — SEM LIMITE de caracteres nem de linhas
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 130.dp),
+                                .heightIn(min = 240.dp),
                         ) {
                             if (contentDraft.isEmpty()) {
                                 Text(
@@ -465,7 +563,7 @@ fun NotesSidePage(
                             }
                             BasicTextField(
                                 value = contentDraft,
-                                onValueChange = { contentDraft = it },
+                                onValueChange = onContentChange,
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                                     color = MaterialTheme.colorScheme.onSurface,
                                 ),
@@ -473,134 +571,6 @@ fun NotesSidePage(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Seção de Tarefas (Checklist)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = if (activeNote.tasks.isEmpty()) {
-                                    "Tarefas"
-                                } else {
-                                    "Tarefas ($completedCount/${activeNote.tasks.size})"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            if (completedCount > 0) {
-                                TextButton(
-                                    onClick = { onClearCompletedTasks(activeNote.id) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                ) {
-                                    Text("Limpar concluídas", style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        // Adicionar nova tarefa
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OutlinedTextField(
-                                value = newTaskDraft,
-                                onValueChange = { newTaskDraft = it },
-                                singleLine = true,
-                                placeholder = { Text("Nova tarefa...") },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
-                                    cursorColor = MaterialTheme.colorScheme.primary,
-                                ),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(
-                                    onDone = {
-                                        if (newTaskDraft.isNotBlank()) {
-                                            onAddTask(activeNote.id, newTaskDraft)
-                                            newTaskDraft = ""
-                                        }
-                                    },
-                                ),
-                                modifier = Modifier.weight(1f),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            IconButton(
-                                onClick = {
-                                    if (newTaskDraft.isNotBlank()) {
-                                        onAddTask(activeNote.id, newTaskDraft)
-                                        newTaskDraft = ""
-                                    }
-                                },
-                                enabled = newTaskDraft.isNotBlank(),
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_add),
-                                    contentDescription = "Adicionar tarefa",
-                                    tint = if (newTaskDraft.isNotBlank()) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                    },
-                                )
-                            }
-                        }
-
-                        if (activeNote.tasks.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            activeNote.tasks.forEach { task ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { onToggleTask(activeNote.id, task.id) }
-                                        .padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Checkbox(
-                                        checked = task.done,
-                                        onCheckedChange = { onToggleTask(activeNote.id, task.id) },
-                                    )
-                                    Text(
-                                        text = task.text,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            textDecoration = if (task.done) TextDecoration.LineThrough else TextDecoration.None,
-                                        ),
-                                        color = if (task.done) {
-                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    IconButton(
-                                        onClick = { onDeleteTask(activeNote.id, task.id) },
-                                        modifier = Modifier.size(34.dp),
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_close),
-                                            contentDescription = "Remover tarefa",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
                         Spacer(modifier = Modifier.height(16.dp))
                     }
                 }
@@ -612,7 +582,7 @@ fun NotesSidePage(
                     title = { Text("Excluir nota?") },
                     text = {
                         Text(
-                            "A nota \"${titleDraft.ifBlank { "Sem título" }}\" e suas tarefas serão removidas permanentemente.",
+                            "Apenas a nota \"${titleDraft.ifBlank { "Sem título" }}\" será removida. Suas tarefas continuam intactas.",
                         )
                     },
                     confirmButton = {
@@ -633,3 +603,413 @@ fun NotesSidePage(
         }
     }
 }
+
+@Composable
+private fun TasksTabContent(
+    sortedTaskLists: List<TaskList>,
+    activeTaskList: TaskList?,
+    hubListState: androidx.compose.foundation.lazy.LazyListState,
+    titleDraft: String,
+    newTaskDraft: String,
+    dateFormatter: SimpleDateFormat,
+    onTitleChange: (String) -> Unit,
+    onNewTaskChange: (String) -> Unit,
+    onSelectTaskList: (String) -> Unit,
+    onRenameTaskList: (String, String) -> Unit,
+    onTogglePin: (String) -> Unit,
+    onDeleteTaskList: (String) -> Unit,
+    onAddTask: (String) -> Unit,
+    onToggleTask: (String, String) -> Unit,
+    onDeleteTask: (String, String) -> Unit,
+    onClearCompleted: (String) -> Unit,
+    onExportList: (TaskList, NoteExportFormat) -> Unit,
+    onPrintList: (TaskList) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showExportMenu by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        if (sortedTaskLists.isNotEmpty()) {
+            LazyRow(
+                state = hubListState,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                items(sortedTaskLists, key = { it.id }) { list ->
+                    val isSelected = activeTaskList?.id == list.id
+                    val liveTitle = if (isSelected) titleDraft else list.title
+                    val displayLabel = liveTitle.trim().ifBlank { "Sem nome" }
+                    val done = list.tasks.count { it.done }
+                    val prefix = buildString {
+                        if (list.pinned) append("★ ")
+                        if (list.tasks.isNotEmpty()) append("[$done/${list.tasks.size}] ")
+                    }
+
+                    HubChip(
+                        label = "$prefix$displayLabel",
+                        selected = isSelected,
+                        onClick = { onSelectTaskList(list.id) },
+                    )
+                }
+            }
+        } else {
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        if (activeTaskList != null) {
+            val titleSnapshot = remember(activeTaskList.id) { arrayOf(activeTaskList.title) }
+            titleSnapshot[0] = titleDraft
+            val savedTitle by rememberUpdatedState(activeTaskList.title)
+
+            LaunchedEffect(activeTaskList.id, titleDraft) {
+                if (titleDraft != activeTaskList.title) {
+                    delay(350L)
+                    onRenameTaskList(activeTaskList.id, titleDraft)
+                }
+            }
+            DisposableEffect(activeTaskList.id) {
+                onDispose {
+                    val t = titleSnapshot[0]
+                    if (t != savedTitle) onRenameTaskList(activeTaskList.id, t)
+                }
+            }
+        }
+
+        val completedCount = activeTaskList?.tasks?.count { it.done } ?: 0
+        val totalCount = activeTaskList?.tasks?.size ?: 0
+
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                if (activeTaskList != null) {
+                    val exportList = activeTaskList.copy(title = titleDraft.ifBlank { "Tarefas" })
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "$completedCount/$totalCount feitas • ${dateFormatter.format(Date(activeTaskList.updatedAt))}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = { onTogglePin(activeTaskList.id) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = if (activeTaskList.pinned) "★ Fixada" else "☆ Fixar",
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                            ExportPrintMenuButton(
+                                expanded = showExportMenu,
+                                onExpandedChange = { showExportMenu = it },
+                                onExport = { fmt ->
+                                    onRenameTaskList(activeTaskList.id, titleDraft)
+                                    onExportList(exportList, fmt)
+                                },
+                                onPrint = {
+                                    onRenameTaskList(activeTaskList.id, titleDraft)
+                                    onPrintList(exportList)
+                                },
+                            )
+                            IconButton(onClick = { showDeleteConfirm = true }) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_delete),
+                                    contentDescription = "Excluir lista de tarefas",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    if (activeTaskList != null) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            if (titleDraft.isEmpty()) {
+                                Text(
+                                    text = "Nome da lista...",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                )
+                            }
+                            BasicTextField(
+                                value = titleDraft,
+                                onValueChange = onTitleChange,
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.titleLarge.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                    } else {
+                        Text(
+                            text = "Minhas tarefas",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Independentes das suas notas. Adicione sua primeira tarefa abaixo ou crie várias listas pelo botão + Lista.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+
+                    // Campo sempre pronto para adicionar tarefa
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = newTaskDraft,
+                            onValueChange = onNewTaskChange,
+                            singleLine = true,
+                            placeholder = { Text("Nova tarefa...") },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+                                cursorColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (newTaskDraft.isNotBlank()) onAddTask(newTaskDraft)
+                                },
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        IconButton(
+                            onClick = { if (newTaskDraft.isNotBlank()) onAddTask(newTaskDraft) },
+                            enabled = newTaskDraft.isNotBlank(),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_add),
+                                contentDescription = "Adicionar tarefa",
+                                tint = if (newTaskDraft.isNotBlank()) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                },
+                            )
+                        }
+                    }
+
+                    if (activeTaskList != null && completedCount > 0) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            TextButton(
+                                onClick = { onClearCompleted(activeTaskList.id) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text("Limpar concluídas", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+
+                    if (activeTaskList != null && activeTaskList.tasks.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        activeTaskList.tasks.forEach { task ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onToggleTask(activeTaskList.id, task.id) }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = task.done,
+                                    onCheckedChange = { onToggleTask(activeTaskList.id, task.id) },
+                                )
+                                Text(
+                                    text = task.text,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        textDecoration = if (task.done) TextDecoration.LineThrough else TextDecoration.None,
+                                    ),
+                                    color = if (task.done) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { onDeleteTask(activeTaskList.id, task.id) },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_close),
+                                        contentDescription = "Remover tarefa",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+            }
+        }
+
+        if (showDeleteConfirm && activeTaskList != null) {
+            AlertDialog(
+                onDismissRequest = { showDeleteConfirm = false },
+                title = { Text("Excluir lista de tarefas?") },
+                text = {
+                    Text(
+                        "A lista \"${titleDraft.ifBlank { "Sem nome" }}\" será removida permanentemente. Suas notas continuam intactas.",
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showDeleteConfirm = false
+                            onDeleteTaskList(activeTaskList.id)
+                        },
+                    ) {
+                        Text("Excluir", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancelar") }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun HubChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+            labelColor = MaterialTheme.colorScheme.onSurface,
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+            selectedBorderColor = Color.Transparent,
+        ),
+        label = {
+            Text(
+                text = label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                modifier = Modifier.widthIn(max = 148.dp),
+            )
+        },
+    )
+}
+
+@Composable
+private fun ExportPrintMenuButton(
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onExport: (NoteExportFormat) -> Unit,
+    onPrint: () -> Unit,
+) {
+    Box {
+        IconButton(onClick = { onExpandedChange(true) }) {
+            Icon(
+                painter = painterResource(R.drawable.ic_update),
+                contentDescription = "Baixar ou imprimir",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { onExpandedChange(false) },
+        ) {
+            DropdownMenuItem(
+                text = { Text("Baixar como Texto (.txt)") },
+                onClick = {
+                    onExpandedChange(false)
+                    onExport(NoteExportFormat.TXT)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Baixar como Documento (.doc)") },
+                onClick = {
+                    onExpandedChange(false)
+                    onExport(NoteExportFormat.DOC)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Baixar como PDF (.pdf)") },
+                onClick = {
+                    onExpandedChange(false)
+                    onExport(NoteExportFormat.PDF)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Imprimir") },
+                onClick = {
+                    onExpandedChange(false)
+                    onPrint()
+                },
+            )
+        }
+    }
+}
+
+private fun TaskList.asExportableNote(): QuickNote = QuickNote(
+    id = id,
+    title = title.ifBlank { "Tarefas" },
+    content = "",
+    tasks = tasks,
+    updatedAt = updatedAt,
+    pinned = pinned,
+)

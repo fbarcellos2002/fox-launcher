@@ -73,6 +73,15 @@ data class QuickNote(
 )
 
 @Immutable
+data class TaskList(
+    val id: String,
+    val title: String,
+    val tasks: List<NoteTask> = emptyList(),
+    val updatedAt: Long,
+    val pinned: Boolean = false,
+)
+
+@Immutable
 data class HomeLayoutState(
     val pageCount: Int = 1,
     val dockKeys: List<String> = emptyList(),
@@ -80,6 +89,7 @@ data class HomeLayoutState(
     val drawerFolders: List<DrawerFolder> = emptyList(),
     val drawerCustomOrder: List<String> = emptyList(),
     val notes: List<QuickNote> = emptyList(),
+    val taskLists: List<TaskList> = emptyList(),
     val hiddenKeys: Set<String> = emptySet(),
     val initialized: Boolean = false,
 )
