@@ -202,6 +202,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             if (!layout.initialized && apps.isNotEmpty()) {
                 val suggestedDock = repository.suggestDefaultDock(apps)
                 preferences.initializeDefaultDock(suggestedDock)
+            } else if (apps.isNotEmpty()) {
+                preferences.pruneUninstalledKeys(apps.map { it.componentKey }.toSet())
             }
         }
     }
@@ -209,8 +211,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private fun observePackageUpdates() {
         viewModelScope.launch {
             repository.observePackageChanges().collect {
-                installedAppsFlow.value = repository.loadInstalledApps()
+                val apps = repository.loadInstalledApps()
+                installedAppsFlow.value = apps
                 installedIconPacksFlow.value = iconPackManager.getInstalledIconPacks()
+                if (apps.isNotEmpty()) {
+                    preferences.pruneUninstalledKeys(apps.map { it.componentKey }.toSet())
+                }
             }
         }
     }
@@ -303,7 +309,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleAppInDock(app: AppInfo) = launch { preferences.toggleAppInDock(app.componentKey) }
-    fun pinAppToDock(componentKey: String) = launch { preferences.pinAppToDock(componentKey) }
     fun placeAppInDockAt(componentKey: String, targetIndex: Int?) = launch {
         preferences.placeAppInDockAt(componentKey, targetIndex)
     }

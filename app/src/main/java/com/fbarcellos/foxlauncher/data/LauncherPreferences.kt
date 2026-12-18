@@ -2,6 +2,7 @@ package com.fbarcellos.foxlauncher.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -57,48 +58,35 @@ class LauncherPreferences(context: Context) {
         val SHOW_HOME_LABELS = booleanPreferencesKey("show_home_labels")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
 
-        // Layout v1.1 multipágina + pastas/ordem na gaveta
         val HOME_PAGE_COUNT = intPreferencesKey("home_page_count")
         val HOME_ITEMS_JSON = stringPreferencesKey("home_items_json")
         val DRAWER_FOLDERS_JSON = stringPreferencesKey("drawer_folders_json")
         val DRAWER_CUSTOM_ORDER_JSON = stringPreferencesKey("drawer_custom_order_json")
-
-        // Chaves comuns / legadas v1.0.0 (para migração transparente)
         val DOCK_APPS_JSON = stringPreferencesKey("dock_apps_json")
-        val LEGACY_HOME_APPS_JSON = stringPreferencesKey("home_apps_json")
-        val LEGACY_FOLDERS_JSON = stringPreferencesKey("folders_json")
-        val LEGACY_WIDGETS_JSON = stringPreferencesKey("widgets_json")
         val HIDDEN_APPS = stringSetPreferencesKey("hidden_apps")
         val INITIALIZED = booleanPreferencesKey("layout_initialized")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+
+        // Chaves legadas v1.0.0 mantidas apenas para migração transparente
+        val LEGACY_HOME_APPS_JSON = stringPreferencesKey("home_apps_json")
+        val LEGACY_FOLDERS_JSON = stringPreferencesKey("folders_json")
+        val LEGACY_WIDGETS_JSON = stringPreferencesKey("widgets_json")
     }
 
     val settingsFlow: Flow<LauncherSettings> = dataStore.data.map { prefs ->
         LauncherSettings(
-            drawerMode = prefs[Keys.DRAWER_MODE]
-                ?.let { runCatching { DrawerMode.valueOf(it) }.getOrNull() }
-                ?: DrawerMode.VERTICAL,
-            searchBarPosition = prefs[Keys.SEARCH_BAR_POSITION]
-                ?.let { runCatching { SearchBarPosition.valueOf(it) }.getOrNull() }
-                ?: SearchBarPosition.BOTTOM,
-            drawerSortMode = prefs[Keys.DRAWER_SORT_MODE]
-                ?.let { runCatching { DrawerSortMode.valueOf(it) }.getOrNull() }
-                ?: DrawerSortMode.ALPHABETICAL,
+            drawerMode = prefs.enumValue(Keys.DRAWER_MODE, DrawerMode.VERTICAL),
+            searchBarPosition = prefs.enumValue(Keys.SEARCH_BAR_POSITION, SearchBarPosition.BOTTOM),
+            drawerSortMode = prefs.enumValue(Keys.DRAWER_SORT_MODE, DrawerSortMode.ALPHABETICAL),
             showAlphabetIndex = prefs[Keys.SHOW_ALPHABET_INDEX] ?: true,
-            themeMode = prefs[Keys.THEME_MODE]
-                ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
-                ?: ThemeMode.SYSTEM,
-            colorSource = prefs[Keys.COLOR_SOURCE]
-                ?.let { runCatching { ColorSource.valueOf(it) }.getOrNull() }
-                ?: ColorSource.DYNAMIC_MATERIAL_YOU,
+            themeMode = prefs.enumValue(Keys.THEME_MODE, ThemeMode.SYSTEM),
+            colorSource = prefs.enumValue(Keys.COLOR_SOURCE, ColorSource.DYNAMIC_MATERIAL_YOU),
             themedHomeIcons = prefs[Keys.THEMED_HOME_ICONS] ?: false,
             iconPackPackage = prefs[Keys.ICON_PACK_PACKAGE] ?: "",
-            badgeStyle = prefs[Keys.BADGE_STYLE]
-                ?.let { runCatching { BadgeStyle.valueOf(it) }.getOrNull() }
-                ?: BadgeStyle.COUNT,
+            badgeStyle = prefs.enumValue(Keys.BADGE_STYLE, BadgeStyle.COUNT),
             doubleTapToLock = prefs[Keys.DOUBLE_TAP_LOCK] ?: true,
-            gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5),
-            homeRows = (prefs[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6),
+            gridColumns = prefs.gridCols(),
+            homeRows = prefs.homeRows(),
             drawerRows = (prefs[Keys.DRAWER_ROWS] ?: 5).coerceIn(4, 6),
             showClock = prefs[Keys.SHOW_CLOCK] ?: true,
             enableBlur = prefs[Keys.ENABLE_BLUR] ?: true,
@@ -108,9 +96,7 @@ class LauncherPreferences(context: Context) {
     }
 
     val layoutFlow: Flow<HomeLayoutState> = dataStore.data.map { prefs ->
-        val gridCols = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
-        val homeRows = (prefs[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
-        val homeItems = resolveHomeItems(prefs, gridCols, homeRows)
+        val homeItems = resolveHomeItems(prefs, prefs.gridCols(), prefs.homeRows())
         val maxPageUsed = (homeItems.maxOfOrNull { it.page } ?: 0) + 1
         val savedPages = (prefs[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, MAX_HOME_PAGES)
 
@@ -125,15 +111,53 @@ class LauncherPreferences(context: Context) {
         )
     }
 
-    val lastUpdateCheckFlow: Flow<Long> = dataStore.data.map { prefs ->
-        prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L
-    }
+    val lastUpdateCheckFlow: Flow<Long> = dataStore.data.map { it[Keys.LAST_UPDATE_CHECK_MS] ?: 0L }
 
     suspend fun initializeDefaultDock(dockKeys: List<String>) {
         dataStore.edit { prefs ->
             if (prefs[Keys.INITIALIZED] != true) {
                 prefs[Keys.DOCK_APPS_JSON] = encodeStringList(dockKeys.take(MAX_DOCK_APPS))
                 prefs[Keys.INITIALIZED] = true
+            }
+        }
+    }
+
+    /**
+     * Remove silenciosamente atalhos de aplicativos desinstalados do aparelho.
+     */
+    suspend fun pruneUninstalledKeys(validKeys: Set<String>) {
+        if (validKeys.isEmpty()) return
+        dataStore.edit { prefs ->
+            val oldDock = parseStringList(prefs[Keys.DOCK_APPS_JSON])
+            val newDock = oldDock.filter { validKeys.contains(it) }
+            if (newDock.size != oldDock.size) {
+                prefs[Keys.DOCK_APPS_JSON] = encodeStringList(newDock)
+            }
+
+            if (prefs[Keys.HOME_ITEMS_JSON] != null) {
+                val oldItems = parseHomeItems(prefs[Keys.HOME_ITEMS_JSON].orEmpty())
+                val newItems = oldItems.mapNotNull { item ->
+                    when (item) {
+                        is PlacedApp -> if (validKeys.contains(item.componentKey)) item else null
+                        is PlacedFolder -> {
+                            val kept = item.appKeys.filter { validKeys.contains(it) }
+                            if (kept.isEmpty()) null else item.copy(appKeys = kept)
+                        }
+                        is PlacedWidgetStack -> item
+                    }
+                }
+                if (newItems != oldItems) {
+                    saveHomeItems(prefs, newItems, prefs[Keys.HOME_PAGE_COUNT] ?: 1)
+                }
+            }
+
+            val oldDrawerFolders = parseDrawerFolders(prefs[Keys.DRAWER_FOLDERS_JSON])
+            val newDrawerFolders = oldDrawerFolders.mapNotNull { f ->
+                val kept = f.appKeys.filter { validKeys.contains(it) }
+                if (kept.isEmpty()) null else f.copy(appKeys = kept)
+            }
+            if (newDrawerFolders != oldDrawerFolders) {
+                prefs[Keys.DRAWER_FOLDERS_JSON] = encodeDrawerFolders(newDrawerFolders)
             }
         }
     }
@@ -168,9 +192,7 @@ class LauncherPreferences(context: Context) {
     suspend fun toggleAppInDock(componentKey: String) {
         dataStore.edit { prefs ->
             val list = parseStringList(prefs[Keys.DOCK_APPS_JSON]).toMutableList()
-            if (list.contains(componentKey)) {
-                list.remove(componentKey)
-            } else {
+            if (!list.remove(componentKey)) {
                 if (list.size >= MAX_DOCK_APPS) list.removeAt(list.lastIndex)
                 list.add(componentKey)
             }
@@ -178,31 +200,13 @@ class LauncherPreferences(context: Context) {
         }
     }
 
-    suspend fun pinAppToDock(componentKey: String) {
-        dataStore.edit { prefs ->
-            val list = parseStringList(prefs[Keys.DOCK_APPS_JSON]).toMutableList()
-            if (!list.contains(componentKey)) {
-                if (list.size >= MAX_DOCK_APPS) list.removeAt(list.lastIndex)
-                list.add(componentKey)
-                prefs[Keys.DOCK_APPS_JSON] = encodeStringList(list)
-            }
-        }
-    }
-
-    /**
-     * Coloca um app em um slot específico do Dock:
-     * - Se targetIndex aponta para um ícone existente: substitui exatamente aquele ícone.
-     * - Se targetIndex >= size (slot "+"): adiciona sem substituir os outros (até MAX_DOCK_APPS).
-     */
     suspend fun placeAppInDockAt(componentKey: String, targetIndex: Int?) {
         dataStore.edit { prefs ->
             val list = parseStringList(prefs[Keys.DOCK_APPS_JSON]).toMutableList()
             val existingIdx = list.indexOf(componentKey)
 
             if (targetIndex == null || targetIndex >= list.size) {
-                if (existingIdx < 0 && list.size < MAX_DOCK_APPS) {
-                    list.add(componentKey)
-                }
+                if (existingIdx < 0 && list.size < MAX_DOCK_APPS) list.add(componentKey)
             } else {
                 val safeTarget = targetIndex.coerceIn(0, list.lastIndex)
                 if (existingIdx >= 0) {
@@ -225,8 +229,7 @@ class LauncherPreferences(context: Context) {
             if (fromIdx < 0 || list.isEmpty()) return@edit
             val safeTarget = targetIndex.coerceIn(0, list.lastIndex)
             if (fromIdx != safeTarget) {
-                val item = list.removeAt(fromIdx)
-                list.add(safeTarget, item)
+                list.add(safeTarget, list.removeAt(fromIdx))
                 prefs[Keys.DOCK_APPS_JSON] = encodeStringList(list)
             }
         }
@@ -245,451 +248,308 @@ class LauncherPreferences(context: Context) {
     suspend fun addHomePage() {
         dataStore.edit { prefs ->
             val current = (prefs[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, MAX_HOME_PAGES)
-            if (current < MAX_HOME_PAGES) {
-                prefs[Keys.HOME_PAGE_COUNT] = current + 1
-            }
+            if (current < MAX_HOME_PAGES) prefs[Keys.HOME_PAGE_COUNT] = current + 1
         }
     }
 
-    suspend fun removeEmptyPage(pageIndex: Int) {
-        dataStore.edit { prefs ->
-            val gridCols = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
-            val homeRows = (prefs[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
-            val items = resolveHomeItems(prefs, gridCols, homeRows)
-            val currentPages = maxOf(prefs[Keys.HOME_PAGE_COUNT] ?: 1, (items.maxOfOrNull { it.page } ?: 0) + 1)
-            if (currentPages <= 1 || pageIndex !in 0 until currentPages) return@edit
-            if (items.any { it.page == pageIndex }) return@edit
-
-            val shifted = items.map { item ->
-                if (item.page > pageIndex) shiftItemPage(item, item.page - 1) else item
-            }
-            prefs[Keys.HOME_ITEMS_JSON] = encodeHomeItems(shifted)
-            prefs[Keys.HOME_PAGE_COUNT] = (currentPages - 1).coerceAtLeast(1)
+    suspend fun removeEmptyPage(pageIndex: Int) = editHome { items, _, _, pageCount ->
+        val total = maxOf(pageCount, (items.maxOfOrNull { it.page } ?: 0) + 1)
+        if (total <= 1 || pageIndex !in 0 until total || items.any { it.page == pageIndex }) {
+            return@editHome null
         }
+        val shifted = items.map { if (it.page > pageIndex) it.withPage(it.page - 1) else it }
+        HomeEditResult(shifted, (total - 1).coerceAtLeast(1))
     }
 
-    suspend fun addAppToHome(componentKey: String, preferredPage: Int = 0) {
-        dataStore.edit { prefs ->
-            val gridCols = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
-            val homeRows = (prefs[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
-            val items = resolveHomeItems(prefs, gridCols, homeRows).toMutableList()
-            val pageCount = (prefs[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, MAX_HOME_PAGES)
-
-            val slot = HomeGridMath.findFirstFreeSlot(
-                items = items,
-                preferredPage = preferredPage,
-                spanCols = 1,
-                spanRows = 1,
-                gridCols = gridCols,
-                gridRows = homeRows,
-                pageCount = pageCount,
+    suspend fun addAppToHome(componentKey: String, preferredPage: Int = 0) =
+        editHome { items, cols, rows, pages ->
+            val slot = HomeGridMath.findFirstFreeSlot(items, preferredPage, 1, 1, cols, rows, pages)
+            val added = PlacedApp(
+                id = UUID.randomUUID().toString(),
+                page = slot.page.coerceAtMost(MAX_HOME_PAGES - 1),
+                row = slot.row,
+                col = slot.col,
+                componentKey = componentKey,
             )
-            items.add(
-                PlacedApp(
-                    id = UUID.randomUUID().toString(),
-                    page = slot.page.coerceAtMost(MAX_HOME_PAGES - 1),
-                    row = slot.row,
-                    col = slot.col,
-                    componentKey = componentKey,
-                ),
-            )
-            saveHomeItems(prefs, items, maxOf(pageCount, slot.page + 1))
+            HomeEditResult(items + added, maxOf(pages, slot.page + 1))
         }
+
+    suspend fun removeAppFromHomeByKey(componentKey: String) = editHome { items, _, _, pages ->
+        HomeEditResult(items.filterNot { it is PlacedApp && it.componentKey == componentKey }, pages)
     }
 
-    suspend fun removeAppFromHomeByKey(componentKey: String) {
-        dataStore.edit { prefs ->
-            val gridCols = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
-            val homeRows = (prefs[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
-            val items = resolveHomeItems(prefs, gridCols, homeRows)
-                .filterNot { it is PlacedApp && it.componentKey == componentKey }
-            saveHomeItems(prefs, items, prefs[Keys.HOME_PAGE_COUNT] ?: 1)
-        }
+    suspend fun removeHomeItem(itemId: String) = editHome { items, _, _, pages ->
+        HomeEditResult(items.filterNot { it.id == itemId }, pages)
     }
 
-    suspend fun removeHomeItem(itemId: String) {
-        dataStore.edit { prefs ->
-            val gridCols = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
-            val homeRows = (prefs[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
-            val items = resolveHomeItems(prefs, gridCols, homeRows).filterNot { it.id == itemId }
-            saveHomeItems(prefs, items, prefs[Keys.HOME_PAGE_COUNT] ?: 1)
-        }
-    }
-
-    /**
-     * Move um item já presente na Home para (targetPage, targetRow, targetCol).
-     * - Em célula vazia: move o item.
-     * - App solto sobre outro App: cria uma Pasta estilo One UI com ambos!
-     * - App solto sobre Pasta: adiciona o app dentro da Pasta!
-     * - Dois itens 1x1 incompatíveis (ex. Pasta sobre App): troca de posição (swap).
-     */
     suspend fun moveHomeItemOrMerge(
         itemId: String,
         targetPage: Int,
         targetRow: Int,
         targetCol: Int,
-    ) {
-        dataStore.edit { prefs ->
-            val gridCols = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
-            val homeRows = (prefs[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
-            val items = resolveHomeItems(prefs, gridCols, homeRows).toMutableList()
-            val dragged = items.firstOrNull { it.id == itemId } ?: return@edit
+    ) = editHome { items, cols, rows, pages ->
+        val dragged = items.firstOrNull { it.id == itemId } ?: return@editHome null
+        val safePage = targetPage.coerceIn(0, MAX_HOME_PAGES - 1)
+        val safeRow = targetRow.coerceIn(0, (rows - dragged.spanRows).coerceAtLeast(0))
+        val safeCol = targetCol.coerceIn(0, (cols - dragged.spanCols).coerceAtLeast(0))
+        if (dragged.page == safePage && dragged.row == safeRow && dragged.col == safeCol) {
+            return@editHome null
+        }
 
-            val safePage = targetPage.coerceIn(0, MAX_HOME_PAGES - 1)
-            val safeRow = targetRow.coerceIn(0, (homeRows - dragged.spanRows).coerceAtLeast(0))
-            val safeCol = targetCol.coerceIn(0, (gridCols - dragged.spanCols).coerceAtLeast(0))
+        val nextPages = maxOf(pages, safePage + 1)
+        if (HomeGridMath.isAreaFree(items, safePage, safeRow, safeCol, dragged.spanCols, dragged.spanRows, cols, rows, dragged.id)) {
+            val moved = items.map { if (it.id == dragged.id) it.withPosition(safePage, safeRow, safeCol) else it }
+            return@editHome HomeEditResult(moved, nextPages)
+        }
 
-            if (dragged.page == safePage && dragged.row == safeRow && dragged.col == safeCol) {
-                return@edit
-            }
-
-            if (HomeGridMath.isAreaFree(items, safePage, safeRow, safeCol, dragged.spanCols, dragged.spanRows, gridCols, homeRows, ignoreId = dragged.id)) {
-                val updated = items.map { item ->
-                    if (item.id == dragged.id) repositionItem(item, safePage, safeRow, safeCol) else item
+        if (dragged.spanCols == 1 && dragged.spanRows == 1) {
+            val occupant = HomeGridMath.itemAtCell(items, safePage, safeRow, safeCol, dragged.id)
+            return@editHome when {
+                dragged is PlacedApp && occupant is PlacedApp -> {
+                    val folder = PlacedFolder(
+                        id = UUID.randomUUID().toString(),
+                        page = safePage,
+                        row = safeRow,
+                        col = safeCol,
+                        name = "Pasta",
+                        appKeys = listOf(occupant.componentKey, dragged.componentKey).distinct(),
+                    )
+                    HomeEditResult(items.filterNot { it.id == dragged.id || it.id == occupant.id } + folder, nextPages)
                 }
-                saveHomeItems(prefs, updated, maxOf(prefs[Keys.HOME_PAGE_COUNT] ?: 1, safePage + 1))
-                return@edit
-            }
 
-            // Trata colisões para itens 1x1 (criar pasta, adicionar à pasta ou swap)
-            if (dragged.spanCols == 1 && dragged.spanRows == 1) {
-                val occupant = HomeGridMath.itemAtCell(items, safePage, safeRow, safeCol, ignoreId = dragged.id)
-                when {
-                    dragged is PlacedApp && occupant is PlacedApp -> {
-                        val merged = PlacedFolder(
-                            id = UUID.randomUUID().toString(),
-                            page = safePage,
-                            row = safeRow,
-                            col = safeCol,
-                            name = "Pasta",
-                            appKeys = listOf(occupant.componentKey, dragged.componentKey).distinct(),
-                        )
-                        val updated = items.filterNot { it.id == dragged.id || it.id == occupant.id } + merged
-                        saveHomeItems(prefs, updated, maxOf(prefs[Keys.HOME_PAGE_COUNT] ?: 1, safePage + 1))
-                    }
-
-                    dragged is PlacedApp && occupant is PlacedFolder -> {
-                        val updated = items.filterNot { it.id == dragged.id }.map { item ->
-                            if (item.id == occupant.id && item is PlacedFolder) {
-                                item.copy(appKeys = (item.appKeys + dragged.componentKey).distinct())
-                            } else {
-                                item
-                            }
+                dragged is PlacedApp && occupant is PlacedFolder -> {
+                    val updated = items.filterNot { it.id == dragged.id }.map {
+                        if (it.id == occupant.id && it is PlacedFolder) {
+                            it.copy(appKeys = (it.appKeys + dragged.componentKey).distinct())
+                        } else {
+                            it
                         }
-                        saveHomeItems(prefs, updated, maxOf(prefs[Keys.HOME_PAGE_COUNT] ?: 1, safePage + 1))
                     }
-
-                    occupant != null && occupant.spanCols == 1 && occupant.spanRows == 1 -> {
-                        val updated = items.map { item ->
-                            when (item.id) {
-                                dragged.id -> repositionItem(item, safePage, safeRow, safeCol)
-                                occupant.id -> repositionItem(item, dragged.page, dragged.row, dragged.col)
-                                else -> item
-                            }
-                        }
-                        saveHomeItems(prefs, updated, maxOf(prefs[Keys.HOME_PAGE_COUNT] ?: 1, safePage + 1))
-                    }
+                    HomeEditResult(updated, nextPages)
                 }
+
+                occupant != null && occupant.spanCols == 1 && occupant.spanRows == 1 -> {
+                    val swapped = items.map {
+                        when (it.id) {
+                            dragged.id -> it.withPosition(safePage, safeRow, safeCol)
+                            occupant.id -> it.withPosition(dragged.page, dragged.row, dragged.col)
+                            else -> it
+                        }
+                    }
+                    HomeEditResult(swapped, nextPages)
+                }
+
+                else -> null
             }
         }
+        null
     }
 
     /**
-     * Solta um app arrastado diretamente da Gaveta de Apps sobre a Home.
+     * Solta um app vindo da Gaveta (ou do Dock) na Home.
+     * Evita duplicar acidentalmente caso o mesmo app já esteja solto na Home (reposiciona-o).
      */
     suspend fun dropDrawerAppOnHome(
         componentKey: String,
         targetPage: Int,
         targetRow: Int,
         targetCol: Int,
-    ) {
-        dataStore.edit { prefs ->
-            val gridCols = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
-            val homeRows = (prefs[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
-            val items = resolveHomeItems(prefs, gridCols, homeRows).toMutableList()
-            val pageCount = (prefs[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, MAX_HOME_PAGES)
-            val safePage = targetPage.coerceIn(0, MAX_HOME_PAGES - 1)
-            val safeRow = targetRow.coerceIn(0, homeRows - 1)
-            val safeCol = targetCol.coerceIn(0, gridCols - 1)
+    ) = editHome { rawItems, cols, rows, pages ->
+        val safePage = targetPage.coerceIn(0, MAX_HOME_PAGES - 1)
+        val safeRow = targetRow.coerceIn(0, rows - 1)
+        val safeCol = targetCol.coerceIn(0, cols - 1)
+        val existingOnHome = rawItems.firstOrNull { it is PlacedApp && it.componentKey == componentKey }
+        val items = if (existingOnHome != null) rawItems.filterNot { it.id == existingOnHome.id } else rawItems
+        val nextPages = maxOf(pages, safePage + 1)
 
-            val occupant = HomeGridMath.itemAtCell(items, safePage, safeRow, safeCol)
-            when (occupant) {
-                null -> {
-                    items.add(
-                        PlacedApp(
-                            id = UUID.randomUUID().toString(),
-                            page = safePage,
-                            row = safeRow,
-                            col = safeCol,
-                            componentKey = componentKey,
-                        ),
-                    )
-                    saveHomeItems(prefs, items, maxOf(pageCount, safePage + 1))
-                }
+        when (val occupant = HomeGridMath.itemAtCell(items, safePage, safeRow, safeCol)) {
+            null -> {
+                val added = PlacedApp(
+                    id = existingOnHome?.id ?: UUID.randomUUID().toString(),
+                    page = safePage,
+                    row = safeRow,
+                    col = safeCol,
+                    componentKey = componentKey,
+                )
+                HomeEditResult(items + added, nextPages)
+            }
 
-                is PlacedApp -> {
-                    if (occupant.componentKey != componentKey) {
-                        val folder = PlacedFolder(
-                            id = UUID.randomUUID().toString(),
-                            page = safePage,
-                            row = safeRow,
-                            col = safeCol,
-                            name = "Pasta",
-                            appKeys = listOf(occupant.componentKey, componentKey),
-                        )
-                        val updated = items.filterNot { it.id == occupant.id } + folder
-                        saveHomeItems(prefs, updated, maxOf(pageCount, safePage + 1))
+            is PlacedApp -> {
+                if (occupant.componentKey == componentKey) return@editHome null
+                val folder = PlacedFolder(
+                    id = UUID.randomUUID().toString(),
+                    page = safePage,
+                    row = safeRow,
+                    col = safeCol,
+                    name = "Pasta",
+                    appKeys = listOf(occupant.componentKey, componentKey),
+                )
+                HomeEditResult(items.filterNot { it.id == occupant.id } + folder, nextPages)
+            }
+
+            is PlacedFolder -> {
+                val updated = items.map {
+                    if (it.id == occupant.id && it is PlacedFolder) {
+                        it.copy(appKeys = (it.appKeys + componentKey).distinct())
+                    } else {
+                        it
                     }
                 }
+                HomeEditResult(updated, nextPages)
+            }
 
-                is PlacedFolder -> {
-                    val updated = items.map { item ->
-                        if (item.id == occupant.id && item is PlacedFolder) {
-                            item.copy(appKeys = (item.appKeys + componentKey).distinct())
-                        } else {
-                            item
-                        }
-                    }
-                    saveHomeItems(prefs, updated, maxOf(pageCount, safePage + 1))
-                }
-
-                is PlacedWidgetStack -> {
-                    val slot = HomeGridMath.findFirstFreeSlot(
-                        items = items,
-                        preferredPage = safePage,
-                        spanCols = 1,
-                        spanRows = 1,
-                        gridCols = gridCols,
-                        gridRows = homeRows,
-                        pageCount = maxOf(pageCount, safePage + 1),
-                    )
-                    items.add(
-                        PlacedApp(
-                            id = UUID.randomUUID().toString(),
-                            page = slot.page.coerceAtMost(MAX_HOME_PAGES - 1),
-                            row = slot.row,
-                            col = slot.col,
-                            componentKey = componentKey,
-                        ),
-                    )
-                    saveHomeItems(prefs, items, maxOf(pageCount, slot.page + 1))
-                }
+            is PlacedWidgetStack -> {
+                val slot = HomeGridMath.findFirstFreeSlot(items, safePage, 1, 1, cols, rows, nextPages)
+                val added = PlacedApp(
+                    id = existingOnHome?.id ?: UUID.randomUUID().toString(),
+                    page = slot.page.coerceAtMost(MAX_HOME_PAGES - 1),
+                    row = slot.row,
+                    col = slot.col,
+                    componentKey = componentKey,
+                )
+                HomeEditResult(items + added, maxOf(nextPages, slot.page + 1))
             }
         }
     }
 
     // --- Pastas na Home ---
 
-    suspend fun createHomeFolder(name: String, initialAppKeys: List<String>, preferredPage: Int = 0) {
-        dataStore.edit { prefs ->
-            val gridCols = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
-            val homeRows = (prefs[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
-            val items = resolveHomeItems(prefs, gridCols, homeRows).toMutableList()
-            val pageCount = (prefs[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, MAX_HOME_PAGES)
-            val slot = HomeGridMath.findFirstFreeSlot(
-                items = items,
-                preferredPage = preferredPage,
-                spanCols = 1,
-                spanRows = 1,
-                gridCols = gridCols,
-                gridRows = homeRows,
-                pageCount = pageCount,
+    suspend fun createHomeFolder(name: String, initialAppKeys: List<String>, preferredPage: Int = 0) =
+        editHome { items, cols, rows, pages ->
+            val slot = HomeGridMath.findFirstFreeSlot(items, preferredPage, 1, 1, cols, rows, pages)
+            val folder = PlacedFolder(
+                id = UUID.randomUUID().toString(),
+                page = slot.page.coerceAtMost(MAX_HOME_PAGES - 1),
+                row = slot.row,
+                col = slot.col,
+                name = name.trim().ifEmpty { "Pasta" },
+                appKeys = initialAppKeys.distinct(),
             )
-            items.add(
-                PlacedFolder(
-                    id = UUID.randomUUID().toString(),
-                    page = slot.page.coerceAtMost(MAX_HOME_PAGES - 1),
-                    row = slot.row,
-                    col = slot.col,
-                    name = name.trim().ifEmpty { "Pasta" },
-                    appKeys = initialAppKeys.distinct(),
-                ),
-            )
-            saveHomeItems(prefs, items, maxOf(pageCount, slot.page + 1))
+            HomeEditResult(items + folder, maxOf(pages, slot.page + 1))
         }
+
+    suspend fun renameHomeFolder(folderId: String, newName: String) = editHome { items, _, _, pages ->
+        val updated = items.map {
+            if (it is PlacedFolder && it.id == folderId) it.copy(name = newName.trim().ifEmpty { "Pasta" }) else it
+        }
+        HomeEditResult(updated, pages)
     }
 
-    suspend fun renameHomeFolder(folderId: String, newName: String) {
-        updateHomeFolder(folderId) { it.copy(name = newName.trim().ifEmpty { "Pasta" }) }
-    }
-
-    suspend fun addAppToHomeFolder(folderId: String, componentKey: String) {
-        updateHomeFolder(folderId) { it.copy(appKeys = (it.appKeys + componentKey).distinct()) }
-    }
-
-    suspend fun removeAppFromHomeFolder(folderId: String, componentKey: String) {
-        dataStore.edit { prefs ->
-            val gridCols = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
-            val homeRows = (prefs[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
-            val items = resolveHomeItems(prefs, gridCols, homeRows).mapNotNull { item ->
-                if (item is PlacedFolder && item.id == folderId) {
-                    val remaining = item.appKeys.filterNot { it == componentKey }
-                    if (remaining.isEmpty()) null else item.copy(appKeys = remaining)
-                } else {
-                    item
-                }
+    suspend fun addAppToHomeFolder(folderId: String, componentKey: String) = editHome { items, _, _, pages ->
+        val updated = items.map {
+            if (it is PlacedFolder && it.id == folderId) {
+                it.copy(appKeys = (it.appKeys + componentKey).distinct())
+            } else {
+                it
             }
-            saveHomeItems(prefs, items, prefs[Keys.HOME_PAGE_COUNT] ?: 1)
         }
+        HomeEditResult(updated, pages)
     }
 
-    private suspend fun updateHomeFolder(folderId: String, transform: (PlacedFolder) -> PlacedFolder) {
-        dataStore.edit { prefs ->
-            val gridCols = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
-            val homeRows = (prefs[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
-            val items = resolveHomeItems(prefs, gridCols, homeRows).map { item ->
-                if (item is PlacedFolder && item.id == folderId) transform(item) else item
+    suspend fun removeAppFromHomeFolder(folderId: String, componentKey: String) = editHome { items, _, _, pages ->
+        val updated = items.mapNotNull {
+            if (it is PlacedFolder && it.id == folderId) {
+                val kept = it.appKeys.filterNot { k -> k == componentKey }
+                if (kept.isEmpty()) null else it.copy(appKeys = kept)
+            } else {
+                it
             }
-            saveHomeItems(prefs, items, prefs[Keys.HOME_PAGE_COUNT] ?: 1)
         }
+        HomeEditResult(updated, pages)
     }
 
     // --- Pilhas de Widgets (Widget Stacks) ---
 
-    suspend fun addWidgetStack(
-        appWidgetId: Int,
-        spanCols: Int,
-        spanRows: Int,
-        preferredPage: Int = 0,
-    ) {
-        dataStore.edit { prefs ->
-            val gridCols = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
-            val homeRows = (prefs[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
-            val items = resolveHomeItems(prefs, gridCols, homeRows).toMutableList()
-            val pageCount = (prefs[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, MAX_HOME_PAGES)
-            val safeCols = spanCols.coerceIn(1, gridCols)
-            val safeRows = spanRows.coerceIn(1, homeRows)
-
-            val slot = HomeGridMath.findFirstFreeSlot(
-                items = items,
-                preferredPage = preferredPage,
+    suspend fun addWidgetStack(appWidgetId: Int, spanCols: Int, spanRows: Int, preferredPage: Int = 0) =
+        editHome { items, cols, rows, pages ->
+            val safeCols = spanCols.coerceIn(1, cols)
+            val safeRows = spanRows.coerceIn(1, rows)
+            val slot = HomeGridMath.findFirstFreeSlot(items, preferredPage, safeCols, safeRows, cols, rows, pages)
+            val stack = PlacedWidgetStack(
+                id = UUID.randomUUID().toString(),
+                page = slot.page.coerceAtMost(MAX_HOME_PAGES - 1),
+                row = slot.row,
+                col = slot.col,
                 spanCols = safeCols,
                 spanRows = safeRows,
-                gridCols = gridCols,
-                gridRows = homeRows,
-                pageCount = pageCount,
+                widgetIds = listOf(appWidgetId),
             )
-            items.add(
-                PlacedWidgetStack(
-                    id = UUID.randomUUID().toString(),
-                    page = slot.page.coerceAtMost(MAX_HOME_PAGES - 1),
-                    row = slot.row,
-                    col = slot.col,
-                    spanCols = safeCols,
-                    spanRows = safeRows,
-                    widgetIds = listOf(appWidgetId),
-                ),
-            )
-            saveHomeItems(prefs, items, maxOf(pageCount, slot.page + 1))
+            HomeEditResult(items + stack, maxOf(pages, slot.page + 1))
         }
+
+    suspend fun addWidgetToStack(stackId: String, appWidgetId: Int) = editHome { items, _, _, pages ->
+        val updated = items.map {
+            if (it is PlacedWidgetStack && it.id == stackId) {
+                it.copy(widgetIds = (it.widgetIds + appWidgetId).distinct())
+            } else {
+                it
+            }
+        }
+        HomeEditResult(updated, pages)
     }
 
-    suspend fun addWidgetToStack(stackId: String, appWidgetId: Int) {
-        dataStore.edit { prefs ->
-            val gridCols = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
-            val homeRows = (prefs[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
-            val items = resolveHomeItems(prefs, gridCols, homeRows).map { item ->
-                if (item is PlacedWidgetStack && item.id == stackId) {
-                    item.copy(widgetIds = (item.widgetIds + appWidgetId).distinct())
+    suspend fun removeWidgetFromStack(stackId: String, appWidgetId: Int) = editHome { items, _, _, pages ->
+        val updated = items.mapNotNull {
+            if (it is PlacedWidgetStack && it.id == stackId) {
+                val kept = it.widgetIds.filterNot { id -> id == appWidgetId }
+                if (kept.isEmpty()) null else it.copy(widgetIds = kept)
+            } else {
+                it
+            }
+        }
+        HomeEditResult(updated, pages)
+    }
+
+    suspend fun resizeWidgetStack(stackId: String, deltaCols: Int, deltaRows: Int) =
+        editHome { items, cols, rows, pages ->
+            val stack = items.firstOrNull { it.id == stackId } as? PlacedWidgetStack ?: return@editHome null
+            val newCols = (stack.spanCols + deltaCols).coerceIn(1, cols)
+            val newRows = (stack.spanRows + deltaRows).coerceIn(1, rows)
+            val newCol = stack.col.coerceAtMost(cols - newCols)
+            val newRow = stack.row.coerceAtMost(rows - newRows)
+            if (!HomeGridMath.isAreaFree(items, stack.page, newRow, newCol, newCols, newRows, cols, rows, stack.id)) {
+                return@editHome null
+            }
+            val updated = items.map {
+                if (it.id == stackId && it is PlacedWidgetStack) {
+                    it.copy(row = newRow, col = newCol, spanCols = newCols, spanRows = newRows)
                 } else {
-                    item
+                    it
                 }
             }
-            saveHomeItems(prefs, items, prefs[Keys.HOME_PAGE_COUNT] ?: 1)
+            HomeEditResult(updated, pages)
         }
-    }
 
-    suspend fun removeWidgetFromStack(stackId: String, appWidgetId: Int) {
-        dataStore.edit { prefs ->
-            val gridCols = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
-            val homeRows = (prefs[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
-            val items = resolveHomeItems(prefs, gridCols, homeRows).mapNotNull { item ->
-                if (item is PlacedWidgetStack && item.id == stackId) {
-                    val remaining = item.widgetIds.filterNot { it == appWidgetId }
-                    if (remaining.isEmpty()) null else item.copy(widgetIds = remaining)
-                } else {
-                    item
-                }
-            }
-            saveHomeItems(prefs, items, prefs[Keys.HOME_PAGE_COUNT] ?: 1)
-        }
-    }
-
-    suspend fun resizeWidgetStack(stackId: String, deltaCols: Int, deltaRows: Int) {
-        dataStore.edit { prefs ->
-            val gridCols = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
-            val homeRows = (prefs[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
-            val items = resolveHomeItems(prefs, gridCols, homeRows)
-            val stack = items.firstOrNull { it.id == stackId } as? PlacedWidgetStack ?: return@edit
-
-            val newCols = (stack.spanCols + deltaCols).coerceIn(1, gridCols)
-            val newRows = (stack.spanRows + deltaRows).coerceIn(1, homeRows)
-            val newCol = stack.col.coerceAtMost(gridCols - newCols)
-            val newRow = stack.row.coerceAtMost(homeRows - newRows)
-
-            if (!HomeGridMath.isAreaFree(items, stack.page, newRow, newCol, newCols, newRows, gridCols, homeRows, ignoreId = stack.id)) {
-                return@edit
-            }
-
-            val updated = items.map { item ->
-                if (item.id == stackId && item is PlacedWidgetStack) {
-                    item.copy(row = newRow, col = newCol, spanCols = newCols, spanRows = newRows)
-                } else {
-                    item
-                }
-            }
-            saveHomeItems(prefs, updated, prefs[Keys.HOME_PAGE_COUNT] ?: 1)
-        }
-    }
-
-    suspend fun moveWidgetStack(stackId: String, deltaPage: Int, deltaRow: Int, deltaCol: Int) {
-        dataStore.edit { prefs ->
-            val gridCols = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
-            val homeRows = (prefs[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
-            val items = resolveHomeItems(prefs, gridCols, homeRows)
-            val stack = items.firstOrNull { it.id == stackId } as? PlacedWidgetStack ?: return@edit
-            val pageCount = (prefs[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, MAX_HOME_PAGES)
-
-            val targetPage = (stack.page + deltaPage).coerceIn(0, MAX_HOME_PAGES - 1)
+    suspend fun moveWidgetStack(stackId: String, deltaPage: Int, deltaRow: Int, deltaCol: Int) =
+        editHome { items, cols, rows, pages ->
+            val stack = items.firstOrNull { it.id == stackId } as? PlacedWidgetStack ?: return@editHome null
             if (deltaPage != 0) {
+                val targetPage = (stack.page + deltaPage).coerceIn(0, MAX_HOME_PAGES - 1)
                 val slot = HomeGridMath.findFirstFreeSlot(
-                    items = items,
-                    preferredPage = targetPage,
-                    spanCols = stack.spanCols,
-                    spanRows = stack.spanRows,
-                    gridCols = gridCols,
-                    gridRows = homeRows,
-                    pageCount = maxOf(pageCount, targetPage + 1),
-                    ignoreId = stack.id,
+                    items, targetPage, stack.spanCols, stack.spanRows, cols, rows, maxOf(pages, targetPage + 1), stack.id,
                 )
-                val updated = items.map { item ->
-                    if (item.id == stackId && item is PlacedWidgetStack) {
-                        item.copy(page = slot.page, row = slot.row, col = slot.col)
+                val updated = items.map {
+                    if (it.id == stackId && it is PlacedWidgetStack) {
+                        it.copy(page = slot.page, row = slot.row, col = slot.col)
                     } else {
-                        item
+                        it
                     }
                 }
-                saveHomeItems(prefs, updated, maxOf(pageCount, slot.page + 1))
-                return@edit
+                return@editHome HomeEditResult(updated, maxOf(pages, slot.page + 1))
             }
 
-            val newRow = (stack.row + deltaRow).coerceIn(0, (homeRows - stack.spanRows).coerceAtLeast(0))
-            val newCol = (stack.col + deltaCol).coerceIn(0, (gridCols - stack.spanCols).coerceAtLeast(0))
-            if (!HomeGridMath.isAreaFree(items, stack.page, newRow, newCol, stack.spanCols, stack.spanRows, gridCols, homeRows, ignoreId = stack.id)) {
-                return@edit
+            val newRow = (stack.row + deltaRow).coerceIn(0, (rows - stack.spanRows).coerceAtLeast(0))
+            val newCol = (stack.col + deltaCol).coerceIn(0, (cols - stack.spanCols).coerceAtLeast(0))
+            if (!HomeGridMath.isAreaFree(items, stack.page, newRow, newCol, stack.spanCols, stack.spanRows, cols, rows, stack.id)) {
+                return@editHome null
             }
-            val updated = items.map { item ->
-                if (item.id == stackId && item is PlacedWidgetStack) {
-                    item.copy(row = newRow, col = newCol)
-                } else {
-                    item
-                }
+            val updated = items.map {
+                if (it.id == stackId && it is PlacedWidgetStack) it.copy(row = newRow, col = newCol) else it
             }
-            saveHomeItems(prefs, updated, pageCount)
+            HomeEditResult(updated, pages)
         }
-    }
 
-    // --- Pastas e Ordem Personalizada na Gaveta de Apps ---
+    // --- Pastas e Ordem Personalizada na Gaveta ---
 
     suspend fun createDrawerFolder(name: String, initialAppKeys: List<String>) {
         dataStore.edit { prefs ->
@@ -701,7 +561,6 @@ class LauncherPreferences(context: Context) {
             )
             folders.add(newFolder)
             prefs[Keys.DRAWER_FOLDERS_JSON] = encodeDrawerFolders(folders)
-
             val order = parseStringList(prefs[Keys.DRAWER_CUSTOM_ORDER_JSON]).toMutableList()
             order.add(0, "folder:${newFolder.id}")
             prefs[Keys.DRAWER_CUSTOM_ORDER_JSON] = encodeStringList(order.distinct())
@@ -710,8 +569,8 @@ class LauncherPreferences(context: Context) {
 
     suspend fun renameDrawerFolder(folderId: String, newName: String) {
         dataStore.edit { prefs ->
-            val folders = parseDrawerFolders(prefs[Keys.DRAWER_FOLDERS_JSON]).map { f ->
-                if (f.id == folderId) f.copy(name = newName.trim().ifEmpty { "Pasta" }) else f
+            val folders = parseDrawerFolders(prefs[Keys.DRAWER_FOLDERS_JSON]).map {
+                if (it.id == folderId) it.copy(name = newName.trim().ifEmpty { "Pasta" }) else it
             }
             prefs[Keys.DRAWER_FOLDERS_JSON] = encodeDrawerFolders(folders)
         }
@@ -719,8 +578,8 @@ class LauncherPreferences(context: Context) {
 
     suspend fun addAppToDrawerFolder(folderId: String, componentKey: String) {
         dataStore.edit { prefs ->
-            val folders = parseDrawerFolders(prefs[Keys.DRAWER_FOLDERS_JSON]).map { f ->
-                if (f.id == folderId) f.copy(appKeys = (f.appKeys + componentKey).distinct()) else f
+            val folders = parseDrawerFolders(prefs[Keys.DRAWER_FOLDERS_JSON]).map {
+                if (it.id == folderId) it.copy(appKeys = (it.appKeys + componentKey).distinct()) else it
             }
             prefs[Keys.DRAWER_FOLDERS_JSON] = encodeDrawerFolders(folders)
         }
@@ -728,12 +587,12 @@ class LauncherPreferences(context: Context) {
 
     suspend fun removeAppFromDrawerFolder(folderId: String, componentKey: String) {
         dataStore.edit { prefs ->
-            val folders = parseDrawerFolders(prefs[Keys.DRAWER_FOLDERS_JSON]).mapNotNull { f ->
-                if (f.id != folderId) {
-                    f
+            val folders = parseDrawerFolders(prefs[Keys.DRAWER_FOLDERS_JSON]).mapNotNull {
+                if (it.id != folderId) {
+                    it
                 } else {
-                    val remaining = f.appKeys.filterNot { it == componentKey }
-                    if (remaining.isEmpty()) null else f.copy(appKeys = remaining)
+                    val kept = it.appKeys.filterNot { k -> k == componentKey }
+                    if (kept.isEmpty()) null else it.copy(appKeys = kept)
                 }
             }
             prefs[Keys.DRAWER_FOLDERS_JSON] = encodeDrawerFolders(folders)
@@ -742,12 +601,9 @@ class LauncherPreferences(context: Context) {
 
     suspend fun deleteDrawerFolder(folderId: String) {
         dataStore.edit { prefs ->
-            val folders = parseDrawerFolders(prefs[Keys.DRAWER_FOLDERS_JSON])
-                .filterNot { it.id == folderId }
+            val folders = parseDrawerFolders(prefs[Keys.DRAWER_FOLDERS_JSON]).filterNot { it.id == folderId }
             prefs[Keys.DRAWER_FOLDERS_JSON] = encodeDrawerFolders(folders)
-
-            val order = parseStringList(prefs[Keys.DRAWER_CUSTOM_ORDER_JSON])
-                .filterNot { it == "folder:$folderId" }
+            val order = parseStringList(prefs[Keys.DRAWER_CUSTOM_ORDER_JSON]).filterNot { it == "folder:$folderId" }
             prefs[Keys.DRAWER_CUSTOM_ORDER_JSON] = encodeStringList(order)
         }
     }
@@ -758,107 +614,99 @@ class LauncherPreferences(context: Context) {
             val idx = list.indexOf(entryId)
             if (idx >= 0) {
                 val target = (idx + delta).coerceIn(0, list.lastIndex)
-                if (target != idx) {
-                    val item = list.removeAt(idx)
-                    list.add(target, item)
-                }
+                if (target != idx) list.add(target, list.removeAt(idx))
             }
             prefs[Keys.DRAWER_CUSTOM_ORDER_JSON] = encodeStringList(list)
             prefs[Keys.DRAWER_SORT_MODE] = DrawerSortMode.CUSTOM.name
         }
     }
 
-    // --- Helpers internos e migração da v1.0.0 ---
+    // --- Helpers internos enxutos ---
 
-    private fun saveHomeItems(
-        prefs: androidx.datastore.preferences.core.MutablePreferences,
-        items: List<HomeItem>,
-        pageCount: Int,
+    private data class HomeEditResult(val items: List<HomeItem>, val pageCount: Int)
+
+    private suspend fun editHome(
+        block: (items: List<HomeItem>, cols: Int, rows: Int, pages: Int) -> HomeEditResult?,
     ) {
+        dataStore.edit { prefs ->
+            val cols = prefs.gridCols()
+            val rows = prefs.homeRows()
+            val pages = (prefs[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, MAX_HOME_PAGES)
+            val items = resolveHomeItems(prefs, cols, rows)
+            val result = block(items, cols, rows, pages) ?: return@edit
+            saveHomeItems(prefs, result.items, result.pageCount)
+        }
+    }
+
+    private fun Preferences.gridCols(): Int = (this[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5)
+    private fun Preferences.homeRows(): Int = (this[Keys.HOME_ROWS] ?: 5).coerceIn(4, 6)
+
+    private inline fun <reified E : Enum<E>> Preferences.enumValue(
+        key: Preferences.Key<String>,
+        default: E,
+    ): E = this[key]?.let { runCatching { enumValueOf<E>(it) }.getOrNull() } ?: default
+
+    private fun saveHomeItems(prefs: MutablePreferences, items: List<HomeItem>, pageCount: Int) {
         prefs[Keys.HOME_ITEMS_JSON] = encodeHomeItems(items)
         val maxPageUsed = (items.maxOfOrNull { it.page } ?: 0) + 1
         prefs[Keys.HOME_PAGE_COUNT] = maxOf(pageCount, maxPageUsed).coerceIn(1, MAX_HOME_PAGES)
     }
 
-    private fun repositionItem(item: HomeItem, page: Int, row: Int, col: Int): HomeItem = when (item) {
-        is PlacedApp -> item.copy(page = page, row = row, col = col)
-        is PlacedFolder -> item.copy(page = page, row = row, col = col)
-        is PlacedWidgetStack -> item.copy(page = page, row = row, col = col)
+    private fun HomeItem.withPosition(page: Int, row: Int, col: Int): HomeItem = when (this) {
+        is PlacedApp -> copy(page = page, row = row, col = col)
+        is PlacedFolder -> copy(page = page, row = row, col = col)
+        is PlacedWidgetStack -> copy(page = page, row = row, col = col)
     }
 
-    private fun shiftItemPage(item: HomeItem, newPage: Int): HomeItem = when (item) {
-        is PlacedApp -> item.copy(page = newPage)
-        is PlacedFolder -> item.copy(page = newPage)
-        is PlacedWidgetStack -> item.copy(page = newPage)
+    private fun HomeItem.withPage(newPage: Int): HomeItem = when (this) {
+        is PlacedApp -> copy(page = newPage)
+        is PlacedFolder -> copy(page = newPage)
+        is PlacedWidgetStack -> copy(page = newPage)
     }
 
-    private fun resolveHomeItems(prefs: Preferences, gridCols: Int, homeRows: Int): List<HomeItem> {
-        val raw = prefs[Keys.HOME_ITEMS_JSON]
-        if (raw != null) {
-            return parseHomeItems(raw)
-        }
-        return migrateLegacyV1Layout(prefs, gridCols, homeRows)
+    private fun resolveHomeItems(prefs: Preferences, cols: Int, rows: Int): List<HomeItem> {
+        prefs[Keys.HOME_ITEMS_JSON]?.let { return parseHomeItems(it) }
+        return migrateLegacyV1Layout(prefs, cols, rows)
     }
 
-    private fun migrateLegacyV1Layout(prefs: Preferences, gridCols: Int, homeRows: Int): List<HomeItem> {
+    private fun migrateLegacyV1Layout(prefs: Preferences, cols: Int, rows: Int): List<HomeItem> {
         val migrated = mutableListOf<HomeItem>()
         var pageCount = 1
 
-        // 1. Widgets legados
-        val legacyWidgetsJson = prefs[Keys.LEGACY_WIDGETS_JSON]
-        if (!legacyWidgetsJson.isNullOrBlank()) {
+        prefs[Keys.LEGACY_WIDGETS_JSON]?.takeIf { it.isNotBlank() }?.let { raw ->
             runCatching {
-                val arr = JSONArray(legacyWidgetsJson)
+                val arr = JSONArray(raw)
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val id = obj.optInt("id", -1)
                     if (id >= 0) {
-                        val heightDp = obj.optInt("heightDp", 180)
-                        val spanRows = ((heightDp + 40) / 90).coerceIn(1, homeRows)
-                        val slot = HomeGridMath.findFirstFreeSlot(migrated, 0, gridCols, spanRows, gridCols, homeRows, pageCount)
+                        val spanRows = ((obj.optInt("heightDp", 180) + 40) / 90).coerceIn(1, rows)
+                        val slot = HomeGridMath.findFirstFreeSlot(migrated, 0, cols, spanRows, cols, rows, pageCount)
                         pageCount = maxOf(pageCount, slot.page + 1)
-                        migrated.add(
-                            PlacedWidgetStack(
-                                id = UUID.randomUUID().toString(),
-                                page = slot.page,
-                                row = slot.row,
-                                col = slot.col,
-                                spanCols = gridCols,
-                                spanRows = spanRows,
-                                widgetIds = listOf(id),
-                            ),
-                        )
+                        migrated.add(PlacedWidgetStack(UUID.randomUUID().toString(), slot.page, slot.row, slot.col, cols, spanRows, listOf(id)))
                     }
                 }
             }
         }
 
-        // 2. Pastas legadas
-        val legacyFoldersJson = prefs[Keys.LEGACY_FOLDERS_JSON]
-        if (!legacyFoldersJson.isNullOrBlank()) {
+        prefs[Keys.LEGACY_FOLDERS_JSON]?.takeIf { it.isNotBlank() }?.let { raw ->
             runCatching {
-                val arr = JSONArray(legacyFoldersJson)
+                val arr = JSONArray(raw)
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    val id = obj.optString("id").ifBlank { UUID.randomUUID().toString() }
-                    val name = obj.optString("name", "Pasta")
-                    val appsArr = obj.optJSONArray("apps") ?: JSONArray()
-                    val apps = List(appsArr.length()) { idx -> appsArr.optString(idx) }.filter { it.isNotBlank() }
-                    val slot = HomeGridMath.findFirstFreeSlot(migrated, 0, 1, 1, gridCols, homeRows, pageCount)
+                    val apps = obj.optJSONArray("apps").toStringList()
+                    val slot = HomeGridMath.findFirstFreeSlot(migrated, 0, 1, 1, cols, rows, pageCount)
                     pageCount = maxOf(pageCount, slot.page + 1)
-                    migrated.add(PlacedFolder(id, slot.page, slot.row, slot.col, name, apps))
+                    migrated.add(PlacedFolder(obj.optString("id").ifBlank { UUID.randomUUID().toString() }, slot.page, slot.row, slot.col, obj.optString("name", "Pasta"), apps))
                 }
             }
         }
 
-        // 3. Apps da Home legados
-        val legacyApps = parseStringList(prefs[Keys.LEGACY_HOME_APPS_JSON])
-        for (key in legacyApps) {
-            val slot = HomeGridMath.findFirstFreeSlot(migrated, 0, 1, 1, gridCols, homeRows, pageCount)
+        for (key in parseStringList(prefs[Keys.LEGACY_HOME_APPS_JSON])) {
+            val slot = HomeGridMath.findFirstFreeSlot(migrated, 0, 1, 1, cols, rows, pageCount)
             pageCount = maxOf(pageCount, slot.page + 1)
             migrated.add(PlacedApp(UUID.randomUUID().toString(), slot.page, slot.row, slot.col, key))
         }
-
         return migrated
     }
 
@@ -869,38 +717,27 @@ class LauncherPreferences(context: Context) {
             buildList(arr.length()) {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    val type = obj.optString("type")
                     val id = obj.optString("id").ifBlank { UUID.randomUUID().toString() }
                     val page = obj.optInt("page", 0).coerceIn(0, MAX_HOME_PAGES - 1)
                     val row = obj.optInt("row", 0).coerceAtLeast(0)
                     val col = obj.optInt("col", 0).coerceAtLeast(0)
-
-                    when (type) {
-                        "app" -> {
-                            val key = obj.optString("key")
-                            if (key.isNotBlank()) add(PlacedApp(id, page, row, col, key))
+                    when (obj.optString("type")) {
+                        "app" -> obj.optString("key").takeIf { it.isNotBlank() }?.let {
+                            add(PlacedApp(id, page, row, col, it))
                         }
-
-                        "folder" -> {
-                            val name = obj.optString("name", "Pasta")
-                            val appsArr = obj.optJSONArray("apps") ?: JSONArray()
-                            val apps = List(appsArr.length()) { idx -> appsArr.optString(idx) }
-                                .filter { it.isNotBlank() }
-                            add(PlacedFolder(id, page, row, col, name, apps))
-                        }
-
+                        "folder" -> add(PlacedFolder(id, page, row, col, obj.optString("name", "Pasta"), obj.optJSONArray("apps").toStringList()))
                         "widget" -> {
-                            val spanCols = obj.optInt("spanCols", 4).coerceIn(1, 5)
-                            val spanRows = obj.optInt("spanRows", 2).coerceIn(1, 6)
-                            val idsArr = obj.optJSONArray("widgetIds") ?: JSONArray()
+                            val idsArr = obj.optJSONArray("widgetIds")
                             val wIds = buildList {
-                                for (k in 0 until idsArr.length()) {
-                                    val wId = idsArr.optInt(k, -1)
-                                    if (wId >= 0) add(wId)
+                                if (idsArr != null) {
+                                    for (k in 0 until idsArr.length()) {
+                                        val wId = idsArr.optInt(k, -1)
+                                        if (wId >= 0) add(wId)
+                                    }
                                 }
                             }
                             if (wIds.isNotEmpty()) {
-                                add(PlacedWidgetStack(id, page, row, col, spanCols, spanRows, wIds))
+                                add(PlacedWidgetStack(id, page, row, col, obj.optInt("spanCols", 4).coerceIn(1, 5), obj.optInt("spanRows", 2).coerceIn(1, 6), wIds))
                             }
                         }
                     }
@@ -922,22 +759,16 @@ class LauncherPreferences(context: Context) {
                         put("type", "app")
                         put("key", item.componentKey)
                     }
-
                     is PlacedFolder -> {
                         put("type", "folder")
                         put("name", item.name)
-                        val appsArr = JSONArray()
-                        for (k in item.appKeys) appsArr.put(k)
-                        put("apps", appsArr)
+                        put("apps", item.appKeys.toJsonArray())
                     }
-
                     is PlacedWidgetStack -> {
                         put("type", "widget")
                         put("spanCols", item.spanCols)
                         put("spanRows", item.spanRows)
-                        val idsArr = JSONArray()
-                        for (wId in item.widgetIds) idsArr.put(wId)
-                        put("widgetIds", idsArr)
+                        put("widgetIds", JSONArray().apply { item.widgetIds.forEach { put(it) } })
                     }
                 }
             }
@@ -954,11 +785,7 @@ class LauncherPreferences(context: Context) {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
-                    val name = obj.optString("name", "Pasta")
-                    val appsArr = obj.optJSONArray("apps") ?: JSONArray()
-                    val apps = List(appsArr.length()) { idx -> appsArr.optString(idx) }
-                        .filter { it.isNotBlank() }
-                    add(DrawerFolder(id = id, name = name, appKeys = apps))
+                    add(DrawerFolder(id, obj.optString("name", "Pasta"), obj.optJSONArray("apps").toStringList()))
                 }
             }
         }.getOrDefault(emptyList())
@@ -967,13 +794,11 @@ class LauncherPreferences(context: Context) {
     private fun encodeDrawerFolders(folders: List<DrawerFolder>): String {
         val arr = JSONArray()
         for (folder in folders) {
-            val appsArr = JSONArray()
-            for (k in folder.appKeys) appsArr.put(k)
             arr.put(
                 JSONObject().apply {
                     put("id", folder.id)
                     put("name", folder.name)
-                    put("apps", appsArr)
+                    put("apps", folder.appKeys.toJsonArray())
                 },
             )
         }
@@ -982,17 +807,17 @@ class LauncherPreferences(context: Context) {
 
     private fun parseStringList(json: String?): List<String> {
         if (json.isNullOrBlank()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(json)
-            List(arr.length()) { index -> arr.optString(index) }.filter { it.isNotBlank() }
-        }.getOrDefault(emptyList())
+        return runCatching { JSONArray(json).toStringList() }.getOrDefault(emptyList())
     }
 
-    private fun encodeStringList(list: List<String>): String {
-        val arr = JSONArray()
-        for (item in list) arr.put(item)
-        return arr.toString()
+    private fun encodeStringList(list: List<String>): String = list.toJsonArray().toString()
+
+    private fun JSONArray?.toStringList(): List<String> {
+        if (this == null) return emptyList()
+        return List(length()) { optString(it) }.filter { it.isNotBlank() }
     }
+
+    private fun List<String>.toJsonArray(): JSONArray = JSONArray().apply { forEach { put(it) } }
 
     companion object {
         const val MAX_DOCK_APPS = 5

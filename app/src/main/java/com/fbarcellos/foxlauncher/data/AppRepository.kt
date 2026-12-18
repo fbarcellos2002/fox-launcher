@@ -42,7 +42,7 @@ class AppRepository(
             packageManager.queryIntentActivities(launcherIntent, 0)
         }
 
-        val collator = Collator.getInstance(Locale("pt", "BR")).apply {
+        val collator = Collator.getInstance(Locale.forLanguageTag("pt-BR")).apply {
             strength = Collator.PRIMARY
         }
 

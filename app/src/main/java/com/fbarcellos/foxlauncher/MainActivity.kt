@@ -1,16 +1,11 @@
 package com.fbarcellos.foxlauncher
 
-import android.annotation.SuppressLint
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
-import android.content.ComponentName
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.AlarmClock
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -22,28 +17,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,16 +27,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -71,22 +41,22 @@ import com.fbarcellos.foxlauncher.data.model.PlacedApp
 import com.fbarcellos.foxlauncher.data.model.UpdateCheckResult
 import com.fbarcellos.foxlauncher.service.FoxAccessibilityService
 import com.fbarcellos.foxlauncher.service.FoxNotificationListenerService
+import com.fbarcellos.foxlauncher.system.SystemActions
 import com.fbarcellos.foxlauncher.ui.components.ActionSheetOrigin
 import com.fbarcellos.foxlauncher.ui.components.AppActionSheet
 import com.fbarcellos.foxlauncher.ui.components.DragPayload
 import com.fbarcellos.foxlauncher.ui.components.FolderDialog
-import com.fbarcellos.foxlauncher.ui.components.FolderIconTile
-import com.fbarcellos.foxlauncher.ui.components.SquircleAppIcon
 import com.fbarcellos.foxlauncher.ui.components.UpdateBannerDialog
 import com.fbarcellos.foxlauncher.ui.components.WidgetPickerSheet
 import com.fbarcellos.foxlauncher.ui.components.rememberLauncherDragController
 import com.fbarcellos.foxlauncher.ui.drawer.AppDrawerSheet
+import com.fbarcellos.foxlauncher.ui.home.DragPreviewOverlay
+import com.fbarcellos.foxlauncher.ui.home.HomeQuickMenuSheet
 import com.fbarcellos.foxlauncher.ui.home.HomeScreen
 import com.fbarcellos.foxlauncher.ui.home.LauncherViewModel
 import com.fbarcellos.foxlauncher.ui.settings.SettingsSheet
 import com.fbarcellos.foxlauncher.ui.theme.FoxLauncherTheme
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 private sealed interface OpenFolderTarget {
     data class HomeFolder(val folderId: String) : OpenFolderTarget
@@ -128,6 +98,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val requestDefaultHomeLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        permissionRefreshTick++
+        if (SystemActions.isDefaultHomeLauncher(this)) {
+            Toast.makeText(this, "Fox Launcher definido como padrão!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -153,6 +132,7 @@ class MainActivity : ComponentActivity() {
             var widgetPickerStackId by remember { mutableStateOf<String?>(null) }
             var widgetEditMode by remember { mutableStateOf(false) }
             var showUpdateDialog by remember { mutableStateOf(false) }
+            var pendingScrollToPage by remember { mutableStateOf<Int?>(null) }
 
             val isNotificationAccessGranted = remember(permissionRefreshTick) {
                 FoxNotificationListenerService.isPermissionGranted(this)
@@ -160,12 +140,32 @@ class MainActivity : ComponentActivity() {
             val isAccessibilityLockEnabled = remember(permissionRefreshTick) {
                 FoxAccessibilityService.isEnabled(this)
             }
+            val isDefaultLauncher = remember(permissionRefreshTick) {
+                SystemActions.isDefaultHomeLauncher(this)
+            }
 
             val availableUpdate = (uiState.updateState as? UpdateCheckResult.Available)?.release
             val showDrawerVisibly = isDrawerOpen && !isSettingsOpen && !dragController.isDraggingFromDrawer
             val hasOverlay = showDrawerVisibly || isSettingsOpen || openFolderTarget != null
 
-            // Volta à Home página 0 ao pressionar o botão Home do Android
+            // Rola para uma página recém-adicionada assim que o DataStore emitir o novo pageCount
+            LaunchedEffect(uiState.layout.pageCount, pendingScrollToPage) {
+                val target = pendingScrollToPage ?: return@LaunchedEffect
+                if (target in 0 until uiState.layout.pageCount) {
+                    homePagerState.animateScrollToPage(target)
+                    pendingScrollToPage = null
+                }
+            }
+
+            // Garante que o pager nunca fique fora do intervalo se uma página vazia for removida
+            LaunchedEffect(uiState.layout.pageCount) {
+                val maxIdx = (uiState.layout.pageCount - 1).coerceAtLeast(0)
+                if (homePagerState.currentPage > maxIdx) {
+                    homePagerState.scrollToPage(maxIdx)
+                }
+            }
+
+            // Volta à página principal ao pressionar o botão Home do Android
             LaunchedEffect(homeReturnSignal) {
                 if (homeReturnSignal > 0) {
                     dragController.cancel()
@@ -187,7 +187,6 @@ class MainActivity : ComponentActivity() {
                 applyWindowBackgroundBlur(hasOverlay && uiState.settings.enableBlur)
             }
 
-            // Função centralizada de finalização de Drag-and-Drop (tanto da Home quanto da Gaveta -> Home)
             fun completeDrag() {
                 val wasFromDrawer = dragController.isDraggingFromDrawer
                 val overRemove = dragController.isOverRemoveZone
@@ -200,72 +199,61 @@ class MainActivity : ComponentActivity() {
                 val currentPage = homePagerState.currentPage
                 val payload = dragController.endDrag()
 
-                if (wasFromDrawer) {
-                    isDrawerOpen = false
-                }
+                if (wasFromDrawer) isDrawerOpen = false
                 if (payload == null) return
 
                 when (payload) {
-                    is DragPayload.FromDrawer -> {
-                        when {
-                            overDock -> viewModel.placeAppInDockAt(payload.app.componentKey, hoveredDockSlot)
-                            hoveredCell != null -> viewModel.dropDrawerAppOnHome(
+                    is DragPayload.FromDrawer -> when {
+                        overDock -> viewModel.placeAppInDockAt(payload.app.componentKey, hoveredDockSlot)
+                        hoveredCell != null -> viewModel.dropDrawerAppOnHome(
+                            componentKey = payload.app.componentKey,
+                            targetPage = currentPage,
+                            targetRow = hoveredCell.first,
+                            targetCol = hoveredCell.second,
+                        )
+                        // Solto fora da grade e fora do Dock: cancela sem duplicar!
+                    }
+
+                    is DragPayload.FromHomeApp -> when {
+                        overRemove -> viewModel.removeHomeItem(payload.item.id)
+                        overDock -> {
+                            viewModel.placeAppInDockAt(payload.app.componentKey, hoveredDockSlot)
+                            viewModel.removeHomeItem(payload.item.id)
+                        }
+                        hoveredCell != null -> viewModel.moveHomeItemOrMerge(
+                            itemId = payload.item.id,
+                            targetPage = currentPage,
+                            targetRow = hoveredCell.first,
+                            targetCol = hoveredCell.second,
+                        )
+                    }
+
+                    is DragPayload.FromHomeFolder -> when {
+                        overRemove -> viewModel.deleteHomeFolder(payload.item.id)
+                        hoveredCell != null -> viewModel.moveHomeItemOrMerge(
+                            itemId = payload.item.id,
+                            targetPage = currentPage,
+                            targetRow = hoveredCell.first,
+                            targetCol = hoveredCell.second,
+                        )
+                    }
+
+                    is DragPayload.FromDockApp -> when {
+                        overRemove -> viewModel.toggleAppInDock(payload.app)
+                        overDock -> viewModel.moveDockAppToSlot(payload.app.componentKey, hoveredDockSlot)
+                        hoveredCell != null -> {
+                            viewModel.dropDrawerAppOnHome(
                                 componentKey = payload.app.componentKey,
                                 targetPage = currentPage,
                                 targetRow = hoveredCell.first,
                                 targetCol = hoveredCell.second,
                             )
-                            else -> viewModel.toggleAppOnHome(payload.app, currentPage)
-                        }
-                    }
-
-                    is DragPayload.FromHomeApp -> {
-                        when {
-                            overRemove -> viewModel.removeHomeItem(payload.item.id)
-                            overDock -> {
-                                viewModel.placeAppInDockAt(payload.app.componentKey, hoveredDockSlot)
-                                viewModel.removeHomeItem(payload.item.id)
-                            }
-                            hoveredCell != null -> viewModel.moveHomeItemOrMerge(
-                                itemId = payload.item.id,
-                                targetPage = currentPage,
-                                targetRow = hoveredCell.first,
-                                targetCol = hoveredCell.second,
-                            )
-                        }
-                    }
-
-                    is DragPayload.FromHomeFolder -> {
-                        when {
-                            overRemove -> viewModel.deleteHomeFolder(payload.item.id)
-                            hoveredCell != null -> viewModel.moveHomeItemOrMerge(
-                                itemId = payload.item.id,
-                                targetPage = currentPage,
-                                targetRow = hoveredCell.first,
-                                targetCol = hoveredCell.second,
-                            )
-                        }
-                    }
-
-                    is DragPayload.FromDockApp -> {
-                        when {
-                            overRemove -> viewModel.toggleAppInDock(payload.app)
-                            overDock -> viewModel.moveDockAppToSlot(payload.app.componentKey, hoveredDockSlot)
-                            hoveredCell != null -> {
-                                viewModel.dropDrawerAppOnHome(
-                                    componentKey = payload.app.componentKey,
-                                    targetPage = currentPage,
-                                    targetRow = hoveredCell.first,
-                                    targetCol = hoveredCell.second,
-                                )
-                                viewModel.toggleAppInDock(payload.app)
-                            }
+                            viewModel.toggleAppInDock(payload.app)
                         }
                     }
                 }
             }
 
-            // Bloqueia o botão Voltar na Home e fecha overlays em ordem natural
             BackHandler(enabled = true) {
                 when {
                     dragController.isDragging -> {
@@ -282,9 +270,6 @@ class MainActivity : ComponentActivity() {
                     widgetEditMode -> widgetEditMode = false
                     homePagerState.currentPage != 0 -> {
                         coroutineScope.launch { homePagerState.animateScrollToPage(0) }
-                    }
-                    else -> {
-                        // Na Página Principal da Home: ignora o Voltar
                     }
                 }
             }
@@ -319,48 +304,35 @@ class MainActivity : ComponentActivity() {
                             widgetEditMode = false
                             isDrawerOpen = true
                         },
-                        onExpandNotifications = { expandNotificationShade() },
+                        onExpandNotifications = { SystemActions.expandNotificationShade(this@MainActivity) },
                         onDoubleTapEmptySpace = {
-                            if (uiState.settings.doubleTapToLock) {
-                                handleDoubleTapLock()
-                            }
+                            if (uiState.settings.doubleTapToLock) handleDoubleTapLock()
                         },
                         onOpenHomeMenu = { showHomeQuickMenu = true },
-                        onOpenClock = { openClockApp() },
-                        onAppClick = { launchApp(it) },
+                        onOpenClock = { SystemActions.openClockApp(this@MainActivity) },
+                        onAppClick = { SystemActions.launchApp(this@MainActivity, it) },
                         onHomeAppLongClick = { app ->
                             selectedAppAction = SelectedAppAction(app, ActionSheetOrigin.HOME)
                         },
                         onDockAppLongClick = { app ->
                             selectedAppAction = SelectedAppAction(app, ActionSheetOrigin.DOCK)
                         },
-                        onFolderClick = { folder ->
-                            openFolderTarget = OpenFolderTarget.HomeFolder(folder.id)
-                        },
-                        onFolderLongClick = { folder ->
-                            openFolderTarget = OpenFolderTarget.HomeFolder(folder.id)
-                        },
+                        onFolderClick = { folder -> openFolderTarget = OpenFolderTarget.HomeFolder(folder.id) },
+                        onFolderLongClick = { folder -> openFolderTarget = OpenFolderTarget.HomeFolder(folder.id) },
                         onAddPage = { viewModel.addHomePage() },
                         onAddWidgetToStack = { stackId ->
                             widgetPickerStackId = stackId
                             showWidgetPicker = true
                         },
-                        onResizeWidgetStack = { stackId, dCols, dRows ->
-                            viewModel.resizeWidgetStack(stackId, dCols, dRows)
-                        },
-                        onMoveWidgetStack = { stackId, dPage, dRow, dCol ->
-                            viewModel.moveWidgetStack(stackId, dPage, dRow, dCol)
-                        },
-                        onRemoveWidgetFromStack = { stackId, widgetId ->
-                            removeAppWidgetFromStack(stackId, widgetId)
-                        },
+                        onResizeWidgetStack = viewModel::resizeWidgetStack,
+                        onMoveWidgetStack = viewModel::moveWidgetStack,
+                        onRemoveWidgetFromStack = ::removeAppWidgetFromStack,
                         onExitWidgetEditMode = { widgetEditMode = false },
                         onUpdateBadgeClick = { showUpdateDialog = true },
-                        onHomeDragEnd = { completeDrag() },
+                        onHomeDragEnd = ::completeDrag,
                         modifier = homeBlurModifier,
                     )
 
-                    // Gaveta de aplicativos (mantida viva com alpha=0f enquanto arrasta app -> Home!)
                     AnimatedVisibility(
                         visible = isDrawerOpen && !isSettingsOpen,
                         enter = slideInVertically(initialOffsetY = { it / 4 }) + fadeIn(),
@@ -377,7 +349,7 @@ class MainActivity : ComponentActivity() {
                             isDraggingToHome = dragController.isDraggingFromDrawer,
                             onAppClick = { app ->
                                 isDrawerOpen = false
-                                launchApp(app)
+                                SystemActions.launchApp(this@MainActivity, app)
                             },
                             onAppLongClick = { app ->
                                 selectedAppAction = SelectedAppAction(app, ActionSheetOrigin.DRAWER)
@@ -391,17 +363,16 @@ class MainActivity : ComponentActivity() {
                             onStartDragAppToHome = { app, rootPos ->
                                 dragController.startDrag(DragPayload.FromDrawer(app), rootPos)
                             },
-                            onDragMoveToHome = { pos -> dragController.updatePointer(pos) },
-                            onDragEndToHome = { completeDrag() },
-                            onDragCancelToHome = { dragController.cancel() },
-                            onSortModeSelect = { mode -> viewModel.setDrawerSortMode(mode) },
+                            onDragMoveToHome = dragController::updatePointer,
+                            onDragEndToHome = ::completeDrag,
+                            onDragCancelToHome = dragController::cancel,
+                            onSortModeSelect = viewModel::setDrawerSortMode,
                             onCreateDrawerFolder = { name -> viewModel.createDrawerFolder(name) },
                             onSettingsClick = { isSettingsOpen = true },
                             onDismiss = { isDrawerOpen = false },
                         )
                     }
 
-                    // Pasta centralizada estilo One UI (funciona para Home e para Gaveta!)
                     val activeFolderTarget = openFolderTarget
                     AnimatedVisibility(
                         visible = activeFolderTarget != null && !isSettingsOpen,
@@ -425,16 +396,10 @@ class MainActivity : ComponentActivity() {
                                         badgeCounts = uiState.badgeCounts,
                                         badgeStyle = uiState.settings.badgeStyle,
                                         onDismiss = { openFolderTarget = null },
-                                        onAppClick = { launchApp(it) },
-                                        onRemoveAppFromFolder = { app ->
-                                            viewModel.removeAppFromHomeFolder(folder.id, app)
-                                        },
-                                        onAddAppToFolder = { app ->
-                                            viewModel.addAppToHomeFolder(folder.id, app)
-                                        },
-                                        onRenameFolder = { newName ->
-                                            viewModel.renameHomeFolder(folder.id, newName)
-                                        },
+                                        onAppClick = { SystemActions.launchApp(this@MainActivity, it) },
+                                        onRemoveAppFromFolder = { viewModel.removeAppFromHomeFolder(folder.id, it) },
+                                        onAddAppToFolder = { viewModel.addAppToHomeFolder(folder.id, it) },
+                                        onRenameFolder = { viewModel.renameHomeFolder(folder.id, it) },
                                         onDeleteFolder = {
                                             viewModel.deleteHomeFolder(folder.id)
                                             openFolderTarget = null
@@ -463,17 +428,11 @@ class MainActivity : ComponentActivity() {
                                         onDismiss = { openFolderTarget = null },
                                         onAppClick = {
                                             isDrawerOpen = false
-                                            launchApp(it)
+                                            SystemActions.launchApp(this@MainActivity, it)
                                         },
-                                        onRemoveAppFromFolder = { app ->
-                                            viewModel.removeAppFromDrawerFolder(folder.id, app)
-                                        },
-                                        onAddAppToFolder = { app ->
-                                            viewModel.addAppToDrawerFolder(folder.id, app)
-                                        },
-                                        onRenameFolder = { newName ->
-                                            viewModel.renameDrawerFolder(folder.id, newName)
-                                        },
+                                        onRemoveAppFromFolder = { viewModel.removeAppFromDrawerFolder(folder.id, it) },
+                                        onAddAppToFolder = { viewModel.addAppToDrawerFolder(folder.id, it) },
+                                        onRenameFolder = { viewModel.renameDrawerFolder(folder.id, it) },
                                         onDeleteFolder = {
                                             viewModel.deleteDrawerFolder(folder.id)
                                             openFolderTarget = null
@@ -486,7 +445,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Configurações completas do Fox Launcher
                     AnimatedVisibility(
                         visible = isSettingsOpen,
                         enter = slideInVertically(initialOffsetY = { it / 5 }) + fadeIn(),
@@ -501,6 +459,7 @@ class MainActivity : ComponentActivity() {
                             iconCache = viewModel.iconCache,
                             isNotificationAccessGranted = isNotificationAccessGranted,
                             isAccessibilityLockEnabled = isAccessibilityLockEnabled,
+                            isDefaultLauncher = isDefaultLauncher,
                             onDrawerModeChange = viewModel::setDrawerMode,
                             onSearchBarPositionChange = viewModel::setSearchBarPosition,
                             onDrawerSortModeChange = viewModel::setDrawerSortMode,
@@ -520,30 +479,36 @@ class MainActivity : ComponentActivity() {
                             onAutoCheckUpdatesChange = viewModel::setAutoCheckUpdates,
                             onUnhideApp = { viewModel.setAppHidden(it, hidden = false) },
                             onCheckUpdatesNow = { viewModel.checkForUpdates(silent = false) },
-                            onDownloadUpdate = { openUrl(it) },
+                            onDownloadUpdate = { SystemActions.openUrl(this@MainActivity, it) },
                             onOpenWidgetPicker = {
                                 widgetPickerStackId = null
                                 showWidgetPicker = true
                             },
                             onToggleWidgetEditMode = { widgetEditMode = true },
                             onAddHomePage = {
+                                val nextIndex = uiState.layout.pageCount
+                                    .coerceAtMost(LauncherPreferences.MAX_HOME_PAGES - 1)
                                 viewModel.addHomePage()
-                                coroutineScope.launch {
-                                    homePagerState.animateScrollToPage(uiState.layout.pageCount)
-                                }
+                                pendingScrollToPage = nextIndex
                             },
-                            onOpenNotificationAccessSettings = { openNotificationAccessSettings() },
-                            onOpenAccessibilitySettings = { openAccessibilitySettings() },
-                            onOpenDefaultLauncherSettings = { openDefaultLauncherSettings() },
-                            onOpenWallpaperPicker = { openWallpaperPicker() },
+                            onOpenNotificationAccessSettings = {
+                                SystemActions.openNotificationAccessSettings(this@MainActivity)
+                            },
+                            onOpenAccessibilitySettings = {
+                                SystemActions.openAccessibilitySettings(this@MainActivity)
+                            },
+                            onOpenDefaultLauncherSettings = ::promptSetDefaultLauncher,
+                            onOpenWallpaperPicker = { SystemActions.openWallpaperPicker(this@MainActivity) },
                             onOpenGitHubRepo = {
-                                openUrl("https://github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}")
+                                SystemActions.openUrl(
+                                    this@MainActivity,
+                                    "https://github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}",
+                                )
                             },
                             onClose = { isSettingsOpen = false },
                         )
                     }
 
-                    // Menu contextual ao segurar qualquer ícone (inclui App Shortcuts nativos!)
                     selectedAppAction?.let { selection ->
                         val app = selection.app
                         val isInHome = uiState.layout.homeItems.any {
@@ -566,41 +531,32 @@ class MainActivity : ComponentActivity() {
                                 isDrawerOpen = false
                                 viewModel.shortcutsHelper.launchShortcut(shortcut.shortcutInfo)
                             },
-                            onToggleHome = {
-                                viewModel.toggleAppOnHome(app, homePagerState.currentPage)
-                            },
+                            onToggleHome = { viewModel.toggleAppOnHome(app, homePagerState.currentPage) },
                             onToggleDock = { viewModel.toggleAppInDock(app) },
-                            onAddToHomeFolder = { folderId ->
-                                viewModel.addAppToHomeFolder(folderId, app)
-                            },
-                            onCreateHomeFolderWithApp = { name ->
-                                viewModel.createHomeFolder(name, app, homePagerState.currentPage)
-                            },
-                            onAddToDrawerFolder = { folderId ->
-                                viewModel.addAppToDrawerFolder(folderId, app)
-                            },
-                            onCreateDrawerFolderWithApp = { name ->
-                                viewModel.createDrawerFolder(name, app)
-                            },
-                            onMoveInDrawerOrder = { delta ->
-                                viewModel.moveDrawerEntry("app:${app.componentKey}", delta)
-                            },
+                            onAddToHomeFolder = { viewModel.addAppToHomeFolder(it, app) },
+                            onCreateHomeFolderWithApp = { viewModel.createHomeFolder(it, app, homePagerState.currentPage) },
+                            onAddToDrawerFolder = { viewModel.addAppToDrawerFolder(it, app) },
+                            onCreateDrawerFolderWithApp = { viewModel.createDrawerFolder(it, app) },
+                            onMoveInDrawerOrder = { viewModel.moveDrawerEntry("app:${app.componentKey}", it) },
                             onToggleHidden = {
-                                val currentlyHidden = uiState.layout.hiddenKeys.contains(app.componentKey)
-                                viewModel.setAppHidden(app, !currentlyHidden)
+                                viewModel.setAppHidden(app, !uiState.layout.hiddenKeys.contains(app.componentKey))
                             },
-                            onAppInfo = { openAppInfo(app.packageName) },
-                            onUninstall = { requestUninstall(app.packageName) },
+                            onAppInfo = { SystemActions.openAppInfo(this@MainActivity, app.packageName) },
+                            onUninstall = { SystemActions.requestUninstall(this@MainActivity, app.packageName) },
                         )
                     }
 
-                    // Menu rápido estilo One UI ao segurar na área vazia da Home
                     if (showHomeQuickMenu) {
                         val currentPageIsEmpty = uiState.layout.pageCount > 1 &&
                             uiState.layout.homeItems.none { it.page == homePagerState.currentPage }
                         HomeQuickMenuSheet(
                             hasWidgets = uiState.hasWidgets,
                             canRemoveCurrentPage = currentPageIsEmpty,
+                            isDefaultLauncher = isDefaultLauncher,
+                            onSetDefaultLauncher = {
+                                showHomeQuickMenu = false
+                                promptSetDefaultLauncher()
+                            },
                             onAddWidget = {
                                 showHomeQuickMenu = false
                                 widgetPickerStackId = null
@@ -612,7 +568,10 @@ class MainActivity : ComponentActivity() {
                             },
                             onAddPage = {
                                 showHomeQuickMenu = false
+                                val nextIndex = uiState.layout.pageCount
+                                    .coerceAtMost(LauncherPreferences.MAX_HOME_PAGES - 1)
                                 viewModel.addHomePage()
+                                pendingScrollToPage = nextIndex
                             },
                             onRemoveCurrentPage = {
                                 showHomeQuickMenu = false
@@ -620,7 +579,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onWallpaper = {
                                 showHomeQuickMenu = false
-                                openWallpaperPicker()
+                                SystemActions.openWallpaperPicker(this@MainActivity)
                             },
                             onSettings = {
                                 showHomeQuickMenu = false
@@ -630,7 +589,6 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    // Seletor de Widgets (novo widget ou empilhar na pilha existente!)
                     if (showWidgetPicker) {
                         WidgetPickerSheet(
                             appWidgetManager = appWidgetManager,
@@ -648,78 +606,20 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    // Diálogo de nova atualização encontrada nas GitHub Releases
                     if (showUpdateDialog && availableUpdate != null) {
                         UpdateBannerDialog(
                             release = availableUpdate,
-                            onDownloadClick = { url -> openUrl(url) },
+                            onDownloadClick = { SystemActions.openUrl(this@MainActivity, it) },
                             onDismiss = { showUpdateDialog = false },
                         )
                     }
 
-                    // Ícone flutuante acompanhando o dedo durante Drag-and-Drop (Home ou Gaveta -> Home)
-                    dragController.payload?.let { activeDrag ->
-                        val density = LocalDensity.current
-                        val iconHalfPx = with(density) { 30.dp.toPx() }
-                        val pos = dragController.pointerInRoot
-                        Box(
-                            modifier = Modifier
-                                .offset {
-                                    IntOffset(
-                                        x = (pos.x - iconHalfPx).roundToInt(),
-                                        y = (pos.y - iconHalfPx * 1.45f).roundToInt(),
-                                    )
-                                }
-                                .scale(1.14f),
-                        ) {
-                            when (activeDrag) {
-                                is DragPayload.FromDrawer -> {
-                                    SquircleAppIcon(
-                                        app = activeDrag.app,
-                                        iconCache = viewModel.iconCache,
-                                        size = 60.dp,
-                                        themed = uiState.settings.themedHomeIcons,
-                                        iconPackVersion = uiState.iconPackVersion,
-                                    )
-                                }
-
-                                is DragPayload.FromHomeApp -> {
-                                    SquircleAppIcon(
-                                        app = activeDrag.app,
-                                        iconCache = viewModel.iconCache,
-                                        size = 60.dp,
-                                        themed = uiState.settings.themedHomeIcons,
-                                        iconPackVersion = uiState.iconPackVersion,
-                                    )
-                                }
-
-                                is DragPayload.FromHomeFolder -> {
-                                    FolderIconTile(
-                                        folderId = activeDrag.item.id,
-                                        folderName = activeDrag.item.name,
-                                        apps = activeDrag.previewApps,
-                                        iconCache = viewModel.iconCache,
-                                        onClick = {},
-                                        onLongClick = {},
-                                        iconSize = 60.dp,
-                                        showLabel = false,
-                                        themed = uiState.settings.themedHomeIcons,
-                                        iconPackVersion = uiState.iconPackVersion,
-                                    )
-                                }
-
-                                is DragPayload.FromDockApp -> {
-                                    SquircleAppIcon(
-                                        app = activeDrag.app,
-                                        iconCache = viewModel.iconCache,
-                                        size = 60.dp,
-                                        themed = uiState.settings.themedHomeIcons,
-                                        iconPackVersion = uiState.iconPackVersion,
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    DragPreviewOverlay(
+                        dragController = dragController,
+                        iconCache = viewModel.iconCache,
+                        themedIcons = uiState.settings.themedHomeIcons,
+                        iconPackVersion = uiState.iconPackVersion,
+                    )
                 }
             }
         }
@@ -768,6 +668,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun promptSetDefaultLauncher() {
+        val roleIntent = SystemActions.createRequestDefaultHomeIntent(this)
+        if (roleIntent != null) {
+            runCatching { requestDefaultHomeLauncher.launch(roleIntent) }
+                .onFailure { SystemActions.openHomeSettings(this) }
+        } else {
+            SystemActions.openHomeSettings(this)
+        }
+    }
+
     private fun startWidgetBinding(
         provider: AppWidgetProviderInfo,
         targetPage: Int,
@@ -790,9 +700,7 @@ class MainActivity : ComponentActivity() {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider.provider)
             }
-            runCatching {
-                bindWidgetLauncher.launch(bindIntent)
-            }.onFailure {
+            runCatching { bindWidgetLauncher.launch(bindIntent) }.onFailure {
                 cancelPendingWidget()
                 Toast.makeText(this, "Não foi possível vincular este widget.", Toast.LENGTH_SHORT).show()
             }
@@ -803,15 +711,9 @@ class MainActivity : ComponentActivity() {
         if (provider.configure != null) {
             runCatching {
                 appWidgetHost.startAppWidgetConfigureActivityForResult(
-                    this,
-                    widgetId,
-                    0,
-                    REQUEST_CONFIGURE_WIDGET,
-                    null,
+                    this, widgetId, 0, REQUEST_CONFIGURE_WIDGET, null,
                 )
-            }.onFailure {
-                finalizeWidget(widgetId, provider)
-            }
+            }.onFailure { finalizeWidget(widgetId, provider) }
         } else {
             finalizeWidget(widgetId, provider)
         }
@@ -860,7 +762,7 @@ class MainActivity : ComponentActivity() {
                 "Ative \"Bloqueio por duplo toque (Fox Launcher)\" em Acessibilidade.",
                 Toast.LENGTH_SHORT,
             ).show()
-            openAccessibilitySettings()
+            SystemActions.openAccessibilitySettings(this)
         }
     }
 
@@ -873,206 +775,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun launchApp(app: AppInfo) {
-        val intent = Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-            component = ComponentName(app.packageName, app.activityName)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-        }
-        runCatching { startActivity(intent) }.onFailure {
-            packageManager.getLaunchIntentForPackage(app.packageName)?.let { fallback ->
-                runCatching { startActivity(fallback) }
-            } ?: Toast.makeText(this, "Não foi possível abrir ${app.label}", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun openAppInfo(packageName: String) {
-        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-            data = Uri.fromParts("package", packageName, null)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { startActivity(intent) }
-    }
-
-    private fun requestUninstall(packageName: String) {
-        val intent = Intent(Intent.ACTION_DELETE).apply {
-            data = Uri.parse("package:$packageName")
-        }
-        runCatching { startActivity(intent) }
-    }
-
-    private fun openClockApp() {
-        val intent = Intent(AlarmClock.ACTION_SHOW_ALARMS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { startActivity(intent) }
-    }
-
-    private fun openWallpaperPicker() {
-        val intent = Intent(Intent.ACTION_SET_WALLPAPER)
-        runCatching {
-            startActivity(Intent.createChooser(intent, "Escolher papel de parede"))
-        }
-    }
-
-    private fun openNotificationAccessSettings() {
-        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-        runCatching { startActivity(intent) }.onFailure {
-            runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
-        }
-    }
-
-    private fun openAccessibilitySettings() {
-        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-        runCatching { startActivity(intent) }.onFailure {
-            runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
-        }
-    }
-
-    private fun openDefaultLauncherSettings() {
-        val intent = Intent(Settings.ACTION_HOME_SETTINGS)
-        runCatching { startActivity(intent) }.onFailure {
-            runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
-        }
-    }
-
-    private fun openUrl(url: String) {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { startActivity(intent) }
-    }
-
-    @SuppressLint("WrongConstant", "PrivateApi")
-    private fun expandNotificationShade() {
-        runCatching {
-            val statusBarService = getSystemService("statusbar") ?: return
-            val statusBarManager = Class.forName("android.app.StatusBarManager")
-            val expand = statusBarManager.getMethod("expandNotificationsPanel")
-            expand.invoke(statusBarService)
-        }
-    }
-
     companion object {
         private const val APPWIDGET_HOST_ID = 1024
         private const val REQUEST_CONFIGURE_WIDGET = 2048
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun HomeQuickMenuSheet(
-    hasWidgets: Boolean,
-    canRemoveCurrentPage: Boolean,
-    onAddWidget: () -> Unit,
-    onEditWidgets: () -> Unit,
-    onAddPage: () -> Unit,
-    onRemoveCurrentPage: () -> Unit,
-    onWallpaper: () -> Unit,
-    onSettings: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = "Personalizar Tela Inicial",
-                style = MaterialTheme.typography.titleMedium,
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                QuickMenuTile(
-                    iconRes = R.drawable.ic_widgets,
-                    label = "Widgets",
-                    onClick = onAddWidget,
-                    modifier = Modifier.weight(1f),
-                )
-                if (hasWidgets) {
-                    QuickMenuTile(
-                        iconRes = R.drawable.ic_stack,
-                        label = "Ajustar",
-                        onClick = onEditWidgets,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                QuickMenuTile(
-                    iconRes = R.drawable.ic_wallpaper,
-                    label = "Papel",
-                    onClick = onWallpaper,
-                    modifier = Modifier.weight(1f),
-                )
-                QuickMenuTile(
-                    iconRes = R.drawable.ic_settings,
-                    label = "Config.",
-                    onClick = onSettings,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                QuickMenuTile(
-                    iconRes = R.drawable.ic_add,
-                    label = "Nova página",
-                    onClick = onAddPage,
-                    modifier = Modifier.weight(1f),
-                )
-                if (canRemoveCurrentPage) {
-                    QuickMenuTile(
-                        iconRes = R.drawable.ic_delete,
-                        label = "Remover pág.",
-                        onClick = onRemoveCurrentPage,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickMenuTile(
-    iconRes: Int,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-        modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = label,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp),
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-            )
-        }
     }
 }

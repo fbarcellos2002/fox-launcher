@@ -74,6 +74,7 @@ fun SettingsSheet(
     iconCache: IconMemoryCache,
     isNotificationAccessGranted: Boolean,
     isAccessibilityLockEnabled: Boolean,
+    isDefaultLauncher: Boolean,
     onDrawerModeChange: (DrawerMode) -> Unit,
     onSearchBarPositionChange: (SearchBarPosition) -> Unit,
     onDrawerSortModeChange: (DrawerSortMode) -> Unit,
@@ -164,6 +165,34 @@ fun SettingsSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            // Card de destaque no topo para definir como launcher padrão em 1 toque (ROLE_HOME)
+            if (!isDefaultLauncher) {
+                SettingsCard(title = "Launcher padrão") {
+                    Text(
+                        text = "O Fox Launcher ainda não está definido como tela inicial padrão. Ative para usar o botão Home e App Shortcuts.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = onOpenDefaultLauncherSettings,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FoxOrange,
+                            contentColor = Color.White,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_home),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Definir Fox Launcher como padrão")
+                    }
+                }
+            }
+
             // Card de atualizações via GitHub Releases
             SettingsCard(title = "Atualizações (GitHub Releases)") {
                 when (updateState) {
@@ -552,8 +581,12 @@ fun SettingsSheet(
                 )
                 SettingsNavRow(
                     iconRes = R.drawable.ic_home,
-                    title = "Definir como launcher padrão",
-                    subtitle = "Necessário também para App Shortcuts no clique longo",
+                    title = if (isDefaultLauncher) "Launcher padrão (Ativo ✓)" else "Definir como launcher padrão",
+                    subtitle = if (isDefaultLauncher) {
+                        "Fox Launcher é sua tela inicial padrão — toque para alterar"
+                    } else {
+                        "Toque para definir como tela inicial padrão"
+                    },
                     onClick = onOpenDefaultLauncherSettings,
                 )
                 HorizontalDivider(
