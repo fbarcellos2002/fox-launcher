@@ -72,7 +72,8 @@ fun HomeVideoWallpaperLayer(
         AndroidView(
             modifier = modifier.fillMaxSize(),
             factory = { ctx ->
-                TextureView(ctx).apply {
+                val textureView = TextureView(ctx)
+                textureView.apply {
                     isOpaque = false
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                         private var surface: Surface? = null
@@ -87,12 +88,12 @@ fun HomeVideoWallpaperLayer(
                                     setVolume(0f, 0f)
                                     isLooping = true
                                     setOnVideoSizeChangedListener { _, videoW, videoH ->
-                                        applyCenterCropTransform(this@apply, width, height, videoW, videoH)
+                                        applyCenterCropTransform(textureView, width, height, videoW, videoH)
                                     }
                                     setOnPreparedListener { ready ->
                                         isPrepared = true
                                         applyCenterCropTransform(
-                                            this@apply,
+                                            textureView,
                                             width,
                                             height,
                                             ready.videoWidth,
@@ -109,7 +110,7 @@ fun HomeVideoWallpaperLayer(
                         override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
                             val mp = playerRef ?: return
                             if (isPrepared) {
-                                applyCenterCropTransform(this@apply, width, height, mp.videoWidth, mp.videoHeight)
+                                applyCenterCropTransform(textureView, width, height, mp.videoWidth, mp.videoHeight)
                             }
                         }
 
