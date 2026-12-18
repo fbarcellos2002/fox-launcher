@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -26,9 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
 import com.fbarcellos.foxlauncher.data.LauncherPreferences
@@ -100,18 +97,18 @@ fun DockBar(
                     val isDraggingThis = draggedDockAppKey == app.componentKey
                     val isHoveredTarget = isDropHighlighted && hoveredSlotIndex == index && !isDraggingThis
 
-                    Column(
+                    Box(
                         modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                        contentAlignment = Alignment.Center,
                     ) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(SquircleShape)
                                 .then(
                                     if (isHoveredTarget) {
                                         Modifier
                                             .background(FoxOrange.copy(alpha = 0.22f))
-                                            .border(1.8.dp, FoxOrange, RoundedCornerShape(16.dp))
+                                            .border(1.8.dp, FoxOrange, SquircleShape)
                                     } else {
                                         Modifier
                                     },
@@ -140,26 +137,15 @@ fun DockBar(
                                 modifier = Modifier.alpha(if (isDraggingThis) 0.25f else 1f),
                             )
                         }
-
-                        if (isHoveredTarget) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = if (isDraggingFromDock) "Trocar" else "Substituir",
-                                color = FoxOrange,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                            )
-                        }
                     }
                 }
 
                 // Slot "+" discreto à direita quando há vaga livre (< 5) durante o arrasto
                 if (showAddSlot) {
                     val isHoveredAdd = hoveredSlotIndex == dockApps.size
-                    Column(
+                    Box(
                         modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                        contentAlignment = Alignment.Center,
                     ) {
                         Box(
                             modifier = Modifier
@@ -180,16 +166,6 @@ fun DockBar(
                                 contentDescription = "Adicionar ao Dock",
                                 tint = Color.White,
                                 modifier = Modifier.size(22.dp),
-                            )
-                        }
-                        if (isHoveredAdd) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "Adicionar",
-                                color = FoxOrange,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
                             )
                         }
                     }
