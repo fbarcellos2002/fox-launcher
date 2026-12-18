@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/fox_clock_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="4dp">
+
+    <TextClock
+        android:id="@+id/fox_clock_time"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:fontFamily="sans-serif-light"
+        android:format12Hour="h:mm"
+        android:format24Hour="HH:mm"
+        android:includeFontPadding="false"
+        android:shadowColor="#99000000"
+        android:shadowDx="0"
+        android:shadowDy="2"
+        android:shadowRadius="8"
+        android:textColor="#FFFFFFFF"
+        android:textSize="52sp" />
+
+    <TextClock
+        android:id="@+id/fox_clock_date"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:fontFamily="sans-serif-medium"
+        android:format12Hour="EEEE, d 'de' MMM"
+        android:format24Hour="EEEE, d 'de' MMM"
+        android:shadowColor="#99000000"
+        android:shadowDx="0"
+        android:shadowDy="1.5"
+        android:shadowRadius="6"
+        android:textColor="#E6FFFFFF"
+        android:textSize="15sp" />
+
+</LinearLayout>

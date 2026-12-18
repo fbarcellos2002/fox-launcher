@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.data.model.PlacedWidgetStack
+import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
@@ -71,6 +72,8 @@ private class LongPressInterceptFrameLayout(
     private var downX = 0f
     private var downY = 0f
     private var interceptedLongPress = false
+    private var lastAppliedWidthDp = -1f
+    private var lastAppliedHeightDp = -1f
 
     private val longPressRunnable = Runnable {
         interceptedLongPress = true
@@ -79,6 +82,20 @@ private class LongPressInterceptFrameLayout(
 
     fun updateCallback(callback: () -> Unit) {
         onLongPressTriggered = callback
+    }
+
+    /**
+     * Só envia updateAppWidgetSize (IPC Binder) quando a dimensão do widget muda de verdade,
+     * evitando dezenas de chamadas síncronas por segundo durante o arrasto!
+     */
+    fun applyWidgetSizeIfChanged(hostView: AppWidgetHostView?, widthDp: Float, heightDp: Float) {
+        if (hostView == null) return
+        if (abs(widthDp - lastAppliedWidthDp) < 1f && abs(heightDp - lastAppliedHeightDp) < 1f) {
+            return
+        }
+        lastAppliedWidthDp = widthDp
+        lastAppliedHeightDp = heightDp
+        hostView.updateAppWidgetSize(Bundle.EMPTY, listOf(SizeF(widthDp, heightDp)))
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
@@ -489,10 +506,7 @@ private fun SingleWidgetHostBox(
                         providerInfo,
                     )
                     hostView.setAppWidget(appWidgetId, providerInfo)
-                    hostView.updateAppWidgetSize(
-                        Bundle.EMPTY,
-                        listOf(SizeF(widthDp, heightDp)),
-                    )
+                    container.applyWidgetSizeIfChanged(hostView, widthDp, heightDp)
                     container.addView(
                         hostView,
                         FrameLayout.LayoutParams(
@@ -506,10 +520,7 @@ private fun SingleWidgetHostBox(
             update = { container ->
                 container.updateCallback(onLongPress)
                 val hostView = container.getChildAt(0) as? AppWidgetHostView
-                hostView?.updateAppWidgetSize(
-                    Bundle.EMPTY,
-                    listOf(SizeF(widthDp, heightDp)),
-                )
+                container.applyWidgetSizeIfChanged(hostView, widthDp, heightDp)
             },
         )
     }

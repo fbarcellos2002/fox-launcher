@@ -63,7 +63,8 @@ fun WidgetPickerSheet(
     val widgets by produceState(initialValue = emptyList<WidgetOption>()) {
         value = withContext(Dispatchers.IO) {
             val pm = context.packageManager
-            val collator = Collator.getInstance(Locale("pt", "BR"))
+            val selfPkg = context.packageName
+            val collator = Collator.getInstance(Locale.forLanguageTag("pt-BR"))
             val providers = runCatching { appWidgetManager.installedProviders }.getOrDefault(emptyList())
 
             providers.mapNotNull { info ->
@@ -92,8 +93,16 @@ fun WidgetPickerSheet(
                     sizeBadge = "${cols}x$rows",
                 )
             }.sortedWith { a, b ->
-                val appCmp = collator.compare(a.appLabel, b.appLabel)
-                if (appCmp != 0) appCmp else collator.compare(a.widgetLabel, b.widgetLabel)
+                val aIsFox = a.providerInfo.provider?.packageName == selfPkg
+                val bIsFox = b.providerInfo.provider?.packageName == selfPkg
+                when {
+                    aIsFox && !bIsFox -> -1
+                    !aIsFox && bIsFox -> 1
+                    else -> {
+                        val appCmp = collator.compare(a.appLabel, b.appLabel)
+                        if (appCmp != 0) appCmp else collator.compare(a.widgetLabel, b.widgetLabel)
+                    }
+                }
             }
         }
     }

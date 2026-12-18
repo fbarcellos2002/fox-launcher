@@ -49,11 +49,12 @@ fun DragPreviewOverlay(
     val activeDrag = dragController.payload ?: return
     val density = LocalDensity.current
     val iconHalfPx = with(density) { 30.dp.toPx() }
-    val pos = dragController.pointerInRoot
 
+    // Lê pointerInRoot exclusivamente na fase de layout (offset lambda) -> 0 recomposições por frame!
     Box(
         modifier = Modifier
             .offset {
+                val pos = dragController.pointerInRoot
                 IntOffset(
                     x = (pos.x - iconHalfPx).roundToInt(),
                     y = (pos.y - iconHalfPx * 1.45f).roundToInt(),

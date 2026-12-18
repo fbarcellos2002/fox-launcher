@@ -10,6 +10,7 @@ data class ReleaseInfo(
     val releaseNotes: String,
     val htmlUrl: String,
     val apkDownloadUrl: String?,
+    val publishedAt: String = "",
 )
 
 sealed interface UpdateCheckResult {

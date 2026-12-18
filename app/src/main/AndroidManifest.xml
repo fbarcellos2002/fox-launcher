@@ -77,6 +77,19 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Widget nativo de Relógio do Fox Launcher (TextClock sem consumo em segundo plano) -->
+        <receiver
+            android:name=".widget.FoxClockWidgetProvider"
+            android:exported="true"
+            android:label="@string/fox_clock_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/fox_clock_widget_info" />
+        </receiver>
     </application>
 
 </manifest>

@@ -29,18 +29,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +57,7 @@ import com.fbarcellos.foxlauncher.BuildConfig
 import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
 import com.fbarcellos.foxlauncher.data.IconPackInfo
+import com.fbarcellos.foxlauncher.data.UpdateChecker
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 import com.fbarcellos.foxlauncher.data.model.BadgeStyle
 import com.fbarcellos.foxlauncher.data.model.ColorSource
@@ -61,6 +65,7 @@ import com.fbarcellos.foxlauncher.data.model.DrawerMode
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
 import com.fbarcellos.foxlauncher.data.model.LauncherSettings
 import com.fbarcellos.foxlauncher.data.model.LeftPageMode
+import com.fbarcellos.foxlauncher.data.model.ReleaseInfo
 import com.fbarcellos.foxlauncher.data.model.SearchBarPosition
 import com.fbarcellos.foxlauncher.data.model.ThemeMode
 import com.fbarcellos.foxlauncher.data.model.UpdateCheckResult
@@ -109,6 +114,7 @@ fun SettingsSheet(
 ) {
     var showHiddenDialog by remember { mutableStateOf(false) }
     var showIconPackDialog by remember { mutableStateOf(false) }
+    var showChangelogDialog by remember { mutableStateOf(false) }
 
     val activeIconPackLabel = remember(settings.iconPackPackage, installedIconPacks) {
         if (settings.iconPackPackage.isBlank()) {
@@ -153,7 +159,7 @@ fun SettingsSheet(
                     style = MaterialTheme.typography.titleLarge,
                 )
                 Text(
-                    text = "Versão ${BuildConfig.VERSION_NAME} • por Felipe Barcellos",
+                    text = "v${BuildConfig.VERSION_NAME} • Felipe Barcellos",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -205,7 +211,7 @@ fun SettingsSheet(
             }
 
             // Card de atualizações via GitHub Releases
-            SettingsCard(title = "Atualizações (GitHub Releases)") {
+            SettingsCard(title = "Atualizações") {
                 when (updateState) {
                     is UpdateCheckResult.Available -> {
                         Text(
@@ -279,12 +285,23 @@ fun SettingsSheet(
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
-                FilledTonalButton(
-                    onClick = onCheckUpdatesNow,
-                    enabled = updateState != UpdateCheckResult.Checking,
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Verificar atualizações agora")
+                    FilledTonalButton(
+                        onClick = onCheckUpdatesNow,
+                        enabled = updateState != UpdateCheckResult.Checking,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Verificar agora", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = { showChangelogDialog = true },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Log de versões", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
@@ -597,7 +614,7 @@ fun SettingsSheet(
                 SettingsNavRow(
                     iconRes = R.drawable.ic_wallpaper,
                     title = "Papel de parede",
-                    subtitle = "Escolher plano de fundo do sistema",
+                    subtitle = "Bloqueio e Tela Inicial lado a lado",
                     onClick = {
                         onClose()
                         onOpenWallpaperPicker()
@@ -633,17 +650,17 @@ fun SettingsSheet(
                 )
                 Text(
                     text = "Desenvolvido por Felipe Barcellos",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Fox Launcher v${BuildConfig.VERSION_NAME} • Minimalista, fluidez até 120Hz+ e sem anúncios.",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
+    }
+
+    if (showChangelogDialog) {
+        ReleaseChangelogDialog(
+            onDismiss = { showChangelogDialog = false },
+        )
     }
 
     if (showIconPackDialog) {
@@ -759,6 +776,107 @@ private fun SectionSubLabel(text: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Spacer(modifier = Modifier.height(6.dp))
+}
+
+@Composable
+private fun ReleaseChangelogDialog(
+    onDismiss: () -> Unit,
+) {
+    var isLoading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var releases by remember { mutableStateOf<List<ReleaseInfo>>(emptyList()) }
+
+    LaunchedEffect(Unit) {
+        val result = UpdateChecker.fetchReleaseHistory(limit = 15)
+        result.onSuccess { list ->
+            releases = list
+            errorMessage = null
+        }.onFailure { err ->
+            errorMessage = err.localizedMessage ?: "Sem conexão com o GitHub"
+        }
+        isLoading = false
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Log de atualizações") },
+        text = {
+            when {
+                isLoading -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 20.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text("Carregando histórico...", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+
+                errorMessage != null -> {
+                    Text(
+                        text = "Não foi possível carregar o histórico agora: $errorMessage",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                releases.isEmpty() -> {
+                    Text(
+                        text = "Nenhuma versão publicada ainda.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 380.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(releases, key = { it.tagName }) { rel ->
+                            val isCurrent = rel.versionName == BuildConfig.VERSION_NAME
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = if (isCurrent) "${rel.tagName} (atual)" else rel.tagName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    if (rel.publishedAt.isNotBlank()) {
+                                        Text(
+                                            text = rel.publishedAt,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                if (rel.releaseNotes.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = rel.releaseNotes,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Fechar") }
+        },
+    )
 }
 
 @Composable

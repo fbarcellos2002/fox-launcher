@@ -36,17 +36,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fbarcellos.foxlauncher.R
@@ -69,6 +71,8 @@ import com.fbarcellos.foxlauncher.ui.components.SquircleShape
 import com.fbarcellos.foxlauncher.ui.components.WidgetStackCard
 import com.fbarcellos.foxlauncher.ui.notes.NotesSidePage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 fun HomeScreen(
@@ -127,22 +131,27 @@ fun HomeScreen(
     dragController.gridColumns = settings.gridColumns
     dragController.gridRows = settings.homeRows
 
-    // Troca automática de página quando o dedo encosta na borda durante o arrasto
-    LaunchedEffect(dragController.edgeDirection, dragController.isDragging, totalPagerPages, minDraggablePagerIndex) {
-        val dir = dragController.edgeDirection
-        if (!dragController.isDragging || dir == 0) return@LaunchedEffect
-        delay(550L)
-        if (dir < 0 && pagerState.currentPage > minDraggablePagerIndex) {
-            pagerState.animateScrollToPage(pagerState.currentPage - 1)
-        } else if (dir > 0) {
-            if (pagerState.currentPage + 1 < totalPagerPages) {
-                pagerState.animateScrollToPage(pagerState.currentPage + 1)
-            } else if (layout.pageCount < LauncherPreferences.MAX_HOME_PAGES) {
-                onAddPage()
-                delay(120L)
-                pagerState.animateScrollToPage(pagerState.currentPage + 1)
-            }
+    // Troca automática de página via snapshotFlow (NÃO lê pointerInRoot na composição -> 0 recomposições ao arrastar!)
+    LaunchedEffect(dragController, totalPagerPages, minDraggablePagerIndex, layout.pageCount) {
+        snapshotFlow {
+            if (dragController.isDragging) dragController.edgeDirection else 0
         }
+            .distinctUntilChanged()
+            .collectLatest { dir ->
+                if (dir == 0) return@collectLatest
+                delay(550L)
+                if (dir < 0 && pagerState.currentPage > minDraggablePagerIndex) {
+                    pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                } else if (dir > 0) {
+                    if (pagerState.currentPage + 1 < totalPagerPages) {
+                        pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                    } else if (layout.pageCount < LauncherPreferences.MAX_HOME_PAGES) {
+                        onAddPage()
+                        delay(120L)
+                        pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                    }
+                }
+            }
     }
 
     val draggedHomeItemId = when (val p = dragController.payload) {
@@ -186,165 +195,16 @@ fun HomeScreen(
                 .statusBarsPadding()
                 .displayCutoutPadding(),
         ) {
-            // Barra superior dinâmica: Zona de remover ao arrastar / Modo edição de widgets / Badge de update
-            when {
-                dragController.isDragging && !dragController.isDraggingFromDrawer -> {
-                    val highlighted = dragController.isOverRemoveZone
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 8.dp)
-                            .onGloballyPositioned { coords ->
-                                dragController.removeZoneBounds = coords.boundsInRoot()
-                            }
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(
-                                if (highlighted) Color(0xFFD32F2F).copy(alpha = 0.90f) else Color.Black.copy(alpha = 0.55f),
-                            )
-                            .border(
-                                width = 1.2.dp,
-                                color = if (highlighted) Color.White else Color.White.copy(alpha = 0.25f),
-                                shape = RoundedCornerShape(22.dp),
-                            )
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_delete),
-                                contentDescription = "Remover",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            val isFromDock = dragController.payload is DragPayload.FromDockApp
-                            val isFromWidget = dragController.payload is DragPayload.FromHomeWidget
-                            Text(
-                                text = when {
-                                    highlighted && isFromWidget -> "Solte para remover o widget"
-                                    highlighted && isFromDock -> "Solte para remover do Dock (fica na gaveta)"
-                                    highlighted -> "Solte para remover da Home (fica na gaveta)"
-                                    isFromWidget -> "Arraste aqui para remover o widget"
-                                    isFromDock -> "Arraste aqui para remover do Dock"
-                                    else -> "Arraste aqui para devolver à gaveta"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
-
-                dragController.isDraggingFromDrawer -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 8.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(Color.Black.copy(alpha = 0.48f))
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "Solte em uma célula livre, em cima de outro app (pasta) ou no Dock",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                        )
-                    }
-                }
-
-                editingWidgetStackId == "ALL" -> {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Editando widgets",
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Button(
-                                onClick = onExitWidgetEditMode,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor,
-                                    contentColor = onAccentColor,
-                                ),
-                            ) {
-                                Text("Concluir")
-                            }
-                        }
-                    }
-                }
-
-                editingWidgetStackId != null -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        ) {
-                            Text(
-                                text = "Arraste o widget ou puxe as bordas",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
-                }
-
-                hasUpdateAvailable -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = Color.Black.copy(alpha = 0.45f),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable(onClick = onUpdateBadgeClick),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(accentColor),
-                                )
-                                Text(
-                                    text = "Nova versão do Fox",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            // Barra superior isolada em Composable próprio para não recompor a grade ao mover o dedo
+            HomeTopStatusBar(
+                dragController = dragController,
+                editingWidgetStackId = editingWidgetStackId,
+                hasUpdateAvailable = hasUpdateAvailable,
+                accentColor = accentColor,
+                onAccentColor = onAccentColor,
+                onExitWidgetEditMode = onExitWidgetEditMode,
+                onUpdateBadgeClick = onUpdateBadgeClick,
+            )
 
             // Pager Multipágina da Tela Inicial (inclui Bloco de Notas ou Página Extra à esquerda!)
             HorizontalPager(
@@ -445,109 +305,21 @@ fun HomeScreen(
                             val maxIconForCell = (minCellSide * 0.78f).coerceAtLeast(32.dp)
                             val iconSize = (baseIcon * scaleFactor).coerceIn(28.dp, minOf(62.dp, maxIconForCell))
 
-                            // Guia discreto de alinhamento durante o arrasto (sem quadrados nas células vazias)
+                            // Guia isolado em Composable próprio: mover o dedo NÃO recompõe ícones nem widgets!
                             if (dragController.isDragging && pagerIndex == pagerState.currentPage) {
-                                val hovered = dragController.hoveredCell
-                                val draggedWidget = (dragController.payload as? DragPayload.FromHomeWidget)?.stack
-
-                                if (draggedWidget != null && hovered != null) {
-                                    val spanC = draggedWidget.spanCols.coerceIn(1, cols)
-                                    val spanR = draggedWidget.spanRows.coerceIn(1, rows)
-                                    val targetRow = (hovered.first - spanR / 2).coerceIn(0, (rows - spanR).coerceAtLeast(0))
-                                    val targetCol = (hovered.second - spanC / 2).coerceIn(0, (cols - spanC).coerceAtLeast(0))
-                                    val canPlace = HomeGridMath.isAreaFree(
-                                        items = layout.homeItems,
-                                        page = logicalPage,
-                                        row = targetRow,
-                                        col = targetCol,
-                                        spanCols = spanC,
-                                        spanRows = spanR,
-                                        gridCols = cols,
-                                        gridRows = rows,
-                                        ignoreId = draggedWidget.id,
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .offset(x = cellW * targetCol, y = cellH * targetRow)
-                                            .width(cellW * spanC)
-                                            .height(cellH * spanR)
-                                            .padding(6.dp)
-                                            .clip(RoundedCornerShape(24.dp))
-                                            .background(
-                                                if (canPlace) accentColor.copy(alpha = 0.20f) else Color(0x44FF5252),
-                                            )
-                                            .border(
-                                                width = 2.dp,
-                                                color = if (canPlace) accentColor else Color(0xFFFF5252),
-                                                shape = RoundedCornerShape(24.dp),
-                                            ),
-                                    )
-                                } else {
-                                    for (r in 0 until rows) {
-                                        for (c in 0 until cols) {
-                                            val isHovered = hovered != null && hovered.first == r && hovered.second == c
-                                            val occupant = HomeGridMath.itemAtCell(
-                                                items = layout.homeItems,
-                                                page = logicalPage,
-                                                row = r,
-                                                col = c,
-                                                ignoreId = draggedHomeItemId,
-                                            )
-                                        val willMergeToFolder = isHovered &&
-                                            dragController.payload !is DragPayload.FromHomeFolder &&
-                                            (occupant is PlacedApp || occupant is PlacedFolder)
-
-                                        Box(
-                                            modifier = Modifier
-                                                .offset(x = cellW * c, y = cellH * r)
-                                                .width(cellW)
-                                                .height(cellH),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            when {
-                                                willMergeToFolder -> {
-                                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(iconSize + 10.dp)
-                                                                .clip(SquircleShape)
-                                                                .background(accentColor.copy(alpha = 0.22f))
-                                                                .border(1.8.dp, accentColor, SquircleShape),
-                                                        )
-                                                        Spacer(modifier = Modifier.height(2.dp))
-                                                        Text(
-                                                            text = if (occupant is PlacedFolder) "+ Pasta" else "Criar pasta",
-                                                            color = Color.White,
-                                                            fontSize = 10.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                        )
-                                                    }
-                                                }
-
-                                                isHovered -> {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(iconSize + 8.dp)
-                                                            .clip(SquircleShape)
-                                                            .background(Color.White.copy(alpha = 0.10f))
-                                                            .border(1.2.dp, Color.White.copy(alpha = 0.48f), SquircleShape),
-                                                    )
-                                                }
-
-                                                occupant == null -> {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(3.dp)
-                                                            .clip(CircleShape)
-                                                            .background(Color.White.copy(alpha = 0.20f)),
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                HomeDragGridGuide(
+                                    dragController = dragController,
+                                    homeItems = layout.homeItems,
+                                    logicalPage = logicalPage,
+                                    cols = cols,
+                                    rows = rows,
+                                    cellW = cellW,
+                                    cellH = cellH,
+                                    iconSize = iconSize,
+                                    draggedHomeItemId = draggedHomeItemId,
+                                    accentColor = accentColor,
+                                )
                             }
-                        }
 
                         // Itens posicionados nesta página
                         pageItems.forEach { item ->
@@ -562,7 +334,7 @@ fun HomeScreen(
                                     .offset(x = cellW * safeCol, y = cellH * safeRow)
                                     .width(cellW * safeSpanCols)
                                     .height(cellH * safeSpanRows)
-                                    .alpha(if (isBeingDragged) 0.25f else 1f),
+                                    .graphicsLayer { alpha = if (isBeingDragged) 0.25f else 1f },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 when (item) {
@@ -738,38 +510,348 @@ fun HomeScreen(
             }
 
             if (!isOnNotesPage) {
-                val isDraggingFromDock = dragController.payload is DragPayload.FromDockApp
-                val showAddDockSlot = dragController.isOverDock &&
-                    !isDraggingFromDock &&
-                    uiState.dockApps.size < LauncherPreferences.MAX_DOCK_APPS
-                val dockSlotCount = uiState.dockApps.size + if (showAddDockSlot) 1 else 0
-                val hoveredDockSlot = dragController.hoveredDockSlot(dockSlotCount)
-
-                DockBar(
-                    dockApps = uiState.dockApps,
+                HomeDockSection(
+                    uiState = uiState,
+                    dragController = dragController,
                     iconCache = iconCache,
-                    badgeCounts = uiState.badgeCounts,
-                    badgeStyle = settings.badgeStyle,
-                    iconScalePercent = settings.iconScalePercent,
-                    iconPackVersion = uiState.iconPackVersion,
                     draggedDockAppKey = draggedDockAppKey,
-                    isDropHighlighted = dragController.isOverDock,
-                    isDraggingFromDock = isDraggingFromDock,
-                    hoveredSlotIndex = hoveredDockSlot,
-                    onBoundsChanged = { rect -> dragController.dockBounds = rect },
-                    onAppClick = { if (interactable) onAppClick(it) },
-                    onAppLongClick = { if (interactable) onDockAppLongClick(it) },
-                    onHoldChange = { holding -> dragController.isHoldingTile = holding },
-                    onStartDragFromDock = { app, pos ->
-                        dragController.startDrag(DragPayload.FromDockApp(app), pos)
-                    },
-                    onDragMoveFromDock = { pos -> dragController.updatePointer(pos) },
-                    onDragEndFromDock = onHomeDragEnd,
-                    onDragCancelFromDock = { dragController.cancel() },
+                    interactable = interactable,
+                    onAppClick = onAppClick,
+                    onDockAppLongClick = onDockAppLongClick,
+                    onHomeDragEnd = onHomeDragEnd,
                 )
             } else {
                 Spacer(modifier = Modifier.height(10.dp))
             }
         }
     }
+}
+
+@Composable
+private fun HomeTopStatusBar(
+    dragController: LauncherDragController,
+    editingWidgetStackId: String?,
+    hasUpdateAvailable: Boolean,
+    accentColor: Color,
+    onAccentColor: Color,
+    onExitWidgetEditMode: () -> Unit,
+    onUpdateBadgeClick: () -> Unit,
+) {
+    when {
+        dragController.isDragging && !dragController.isDraggingFromDrawer -> {
+            val highlighted = dragController.isOverRemoveZone
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 8.dp)
+                    .onGloballyPositioned { coords ->
+                        dragController.removeZoneBounds = coords.boundsInRoot()
+                    }
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(
+                        if (highlighted) Color(0xFFD32F2F).copy(alpha = 0.90f) else Color.Black.copy(alpha = 0.55f),
+                    )
+                    .border(
+                        width = 1.2.dp,
+                        color = if (highlighted) Color.White else Color.White.copy(alpha = 0.25f),
+                        shape = RoundedCornerShape(22.dp),
+                    )
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_delete),
+                        contentDescription = "Remover",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    val isFromDock = dragController.payload is DragPayload.FromDockApp
+                    val isFromWidget = dragController.payload is DragPayload.FromHomeWidget
+                    Text(
+                        text = when {
+                            highlighted && isFromWidget -> "Solte para remover o widget"
+                            highlighted && isFromDock -> "Solte para remover do Dock (fica na gaveta)"
+                            highlighted -> "Solte para remover da Home (fica na gaveta)"
+                            isFromWidget -> "Arraste aqui para remover o widget"
+                            isFromDock -> "Arraste aqui para remover do Dock"
+                            else -> "Arraste aqui para devolver à gaveta"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
+        dragController.isDraggingFromDrawer -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color.Black.copy(alpha = 0.48f))
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Solte em uma célula livre, em cima de outro app (pasta) ou no Dock",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                )
+            }
+        }
+
+        editingWidgetStackId == "ALL" -> {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Editando widgets",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Button(
+                        onClick = onExitWidgetEditMode,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accentColor,
+                            contentColor = onAccentColor,
+                        ),
+                    ) {
+                        Text("Concluir")
+                    }
+                }
+            }
+        }
+
+        editingWidgetStackId != null -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ) {
+                    Text(
+                        text = "Arraste o widget ou puxe as bordas",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+
+        hasUpdateAvailable -> {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.Black.copy(alpha = 0.45f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onUpdateBadgeClick),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(accentColor),
+                        )
+                        Text(
+                            text = "Nova versão disponível",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeDragGridGuide(
+    dragController: LauncherDragController,
+    homeItems: List<com.fbarcellos.foxlauncher.data.model.HomeItem>,
+    logicalPage: Int,
+    cols: Int,
+    rows: Int,
+    cellW: Dp,
+    cellH: Dp,
+    iconSize: Dp,
+    draggedHomeItemId: String?,
+    accentColor: Color,
+) {
+    val hovered = dragController.hoveredCell
+    val draggedWidget = (dragController.payload as? DragPayload.FromHomeWidget)?.stack
+
+    if (draggedWidget != null && hovered != null) {
+        val spanC = draggedWidget.spanCols.coerceIn(1, cols)
+        val spanR = draggedWidget.spanRows.coerceIn(1, rows)
+        val targetRow = (hovered.first - spanR / 2).coerceIn(0, (rows - spanR).coerceAtLeast(0))
+        val targetCol = (hovered.second - spanC / 2).coerceIn(0, (cols - spanC).coerceAtLeast(0))
+        val canPlace = HomeGridMath.isAreaFree(
+            items = homeItems,
+            page = logicalPage,
+            row = targetRow,
+            col = targetCol,
+            spanCols = spanC,
+            spanRows = spanR,
+            gridCols = cols,
+            gridRows = rows,
+            ignoreId = draggedWidget.id,
+        )
+        Box(
+            modifier = Modifier
+                .offset(x = cellW * targetCol, y = cellH * targetRow)
+                .width(cellW * spanC)
+                .height(cellH * spanR)
+                .padding(6.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(
+                    if (canPlace) accentColor.copy(alpha = 0.20f) else Color(0x44FF5252),
+                )
+                .border(
+                    width = 2.dp,
+                    color = if (canPlace) accentColor else Color(0xFFFF5252),
+                    shape = RoundedCornerShape(24.dp),
+                ),
+        )
+        return
+    }
+
+    for (r in 0 until rows) {
+        for (c in 0 until cols) {
+            val isHovered = hovered != null && hovered.first == r && hovered.second == c
+            val occupant = HomeGridMath.itemAtCell(
+                items = homeItems,
+                page = logicalPage,
+                row = r,
+                col = c,
+                ignoreId = draggedHomeItemId,
+            )
+            val willMergeToFolder = isHovered &&
+                dragController.payload !is DragPayload.FromHomeFolder &&
+                (occupant is PlacedApp || occupant is PlacedFolder)
+
+            Box(
+                modifier = Modifier
+                    .offset(x = cellW * c, y = cellH * r)
+                    .width(cellW)
+                    .height(cellH),
+                contentAlignment = Alignment.Center,
+            ) {
+                when {
+                    willMergeToFolder -> {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                modifier = Modifier
+                                    .size(iconSize + 10.dp)
+                                    .clip(SquircleShape)
+                                    .background(accentColor.copy(alpha = 0.22f))
+                                    .border(1.8.dp, accentColor, SquircleShape),
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = if (occupant is PlacedFolder) "+ Pasta" else "Criar pasta",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+
+                    isHovered -> {
+                        Box(
+                            modifier = Modifier
+                                .size(iconSize + 8.dp)
+                                .clip(SquircleShape)
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .border(1.2.dp, Color.White.copy(alpha = 0.48f), SquircleShape),
+                        )
+                    }
+
+                    occupant == null -> {
+                        Box(
+                            modifier = Modifier
+                                .size(3.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.20f)),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeDockSection(
+    uiState: LauncherUiState,
+    dragController: LauncherDragController,
+    iconCache: IconMemoryCache,
+    draggedDockAppKey: String?,
+    interactable: Boolean,
+    onAppClick: (AppInfo) -> Unit,
+    onDockAppLongClick: (AppInfo) -> Unit,
+    onHomeDragEnd: () -> Unit,
+) {
+    val settings = uiState.settings
+    val isDraggingFromDock = dragController.payload is DragPayload.FromDockApp
+    val showAddDockSlot = dragController.isOverDock &&
+        !isDraggingFromDock &&
+        uiState.dockApps.size < LauncherPreferences.MAX_DOCK_APPS
+    val dockSlotCount = uiState.dockApps.size + if (showAddDockSlot) 1 else 0
+    val hoveredDockSlot = dragController.hoveredDockSlot(dockSlotCount)
+
+    DockBar(
+        dockApps = uiState.dockApps,
+        iconCache = iconCache,
+        badgeCounts = uiState.badgeCounts,
+        badgeStyle = settings.badgeStyle,
+        iconScalePercent = settings.iconScalePercent,
+        iconPackVersion = uiState.iconPackVersion,
+        draggedDockAppKey = draggedDockAppKey,
+        isDropHighlighted = dragController.isOverDock,
+        isDraggingFromDock = isDraggingFromDock,
+        hoveredSlotIndex = hoveredDockSlot,
+        onBoundsChanged = { rect -> dragController.dockBounds = rect },
+        onAppClick = { if (interactable) onAppClick(it) },
+        onAppLongClick = { if (interactable) onDockAppLongClick(it) },
+        onHoldChange = { holding -> dragController.isHoldingTile = holding },
+        onStartDragFromDock = { app, pos ->
+            dragController.startDrag(DragPayload.FromDockApp(app), pos)
+        },
+        onDragMoveFromDock = { pos -> dragController.updatePointer(pos) },
+        onDragEndFromDock = onHomeDragEnd,
+        onDragCancelFromDock = { dragController.cancel() },
+    )
 }

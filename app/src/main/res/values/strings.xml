@@ -2,4 +2,6 @@
 <resources>
     <string name="app_name">Fox Launcher</string>
     <string name="notification_listener_label">Badges do Fox Launcher</string>
+    <string name="fox_clock_widget_label">Relógio Fox</string>
+    <string name="fox_clock_widget_description">Relógio e data limpos estilo One UI.</string>
 </resources>
