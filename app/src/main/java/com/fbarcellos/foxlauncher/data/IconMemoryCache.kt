@@ -178,6 +178,26 @@ class IconMemoryCache(
     }
 
     private fun drawableToBoundedBitmap(drawable: Drawable, targetPx: Int): Bitmap {
+        if (drawable is AdaptiveIconDrawable) {
+            val bitmap = Bitmap.createBitmap(targetPx, targetPx, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            // Desenha background + foreground sem a máscara circular padrão do sistema,
+            // preenchendo 100% do quadrado para nosso recorte com bordas arredondadas.
+            val inset = -(targetPx * 0.25f).toInt()
+            val right = targetPx - inset
+            val bottom = targetPx - inset
+
+            drawable.background?.constantState?.newDrawable()?.mutate()?.let { bg ->
+                bg.setBounds(inset, inset, right, bottom)
+                bg.draw(canvas)
+            }
+            drawable.foreground?.constantState?.newDrawable()?.mutate()?.let { fg ->
+                fg.setBounds(inset, inset, right, bottom)
+                fg.draw(canvas)
+            }
+            return bitmap
+        }
+
         if (drawable is BitmapDrawable && drawable.bitmap != null) {
             val src = drawable.bitmap
             if (src.width <= targetPx && src.height <= targetPx) {

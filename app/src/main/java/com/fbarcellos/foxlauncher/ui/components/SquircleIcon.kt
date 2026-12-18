@@ -104,14 +104,20 @@ fun SquircleAppIcon(
     }
 
     Box(modifier = modifier.size(size)) {
+        val bitmap = iconBitmap
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(SquircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                .then(
+                    if (bitmap == null) {
+                        Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    } else {
+                        Modifier
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
-            val bitmap = iconBitmap
             if (bitmap != null) {
                 Image(
                     bitmap = bitmap,

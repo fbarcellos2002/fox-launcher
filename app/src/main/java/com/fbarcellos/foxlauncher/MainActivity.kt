@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fbarcellos.foxlauncher.data.LauncherPreferences
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
 import com.fbarcellos.foxlauncher.data.model.PlacedApp
@@ -192,6 +193,10 @@ class MainActivity : ComponentActivity() {
                 val overRemove = dragController.isOverRemoveZone
                 val overDock = dragController.isOverDock
                 val hoveredCell = dragController.hoveredCell
+                val isFromDock = dragController.payload is DragPayload.FromDockApp
+                val showAddSlot = overDock && !isFromDock && uiState.dockApps.size < LauncherPreferences.MAX_DOCK_APPS
+                val dockSlotCount = uiState.dockApps.size + if (showAddSlot) 1 else 0
+                val hoveredDockSlot = dragController.hoveredDockSlot(dockSlotCount)
                 val currentPage = homePagerState.currentPage
                 val payload = dragController.endDrag()
 
@@ -203,7 +208,7 @@ class MainActivity : ComponentActivity() {
                 when (payload) {
                     is DragPayload.FromDrawer -> {
                         when {
-                            overDock -> viewModel.pinAppToDock(payload.app.componentKey)
+                            overDock -> viewModel.placeAppInDockAt(payload.app.componentKey, hoveredDockSlot)
                             hoveredCell != null -> viewModel.dropDrawerAppOnHome(
                                 componentKey = payload.app.componentKey,
                                 targetPage = currentPage,
@@ -218,7 +223,7 @@ class MainActivity : ComponentActivity() {
                         when {
                             overRemove -> viewModel.removeHomeItem(payload.item.id)
                             overDock -> {
-                                viewModel.pinAppToDock(payload.app.componentKey)
+                                viewModel.placeAppInDockAt(payload.app.componentKey, hoveredDockSlot)
                                 viewModel.removeHomeItem(payload.item.id)
                             }
                             hoveredCell != null -> viewModel.moveHomeItemOrMerge(
@@ -245,6 +250,7 @@ class MainActivity : ComponentActivity() {
                     is DragPayload.FromDockApp -> {
                         when {
                             overRemove -> viewModel.toggleAppInDock(payload.app)
+                            overDock -> viewModel.moveDockAppToSlot(payload.app.componentKey, hoveredDockSlot)
                             hoveredCell != null -> {
                                 viewModel.dropDrawerAppOnHome(
                                     componentKey = payload.app.componentKey,

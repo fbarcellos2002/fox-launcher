@@ -189,6 +189,49 @@ class LauncherPreferences(context: Context) {
         }
     }
 
+    /**
+     * Coloca um app em um slot específico do Dock:
+     * - Se targetIndex aponta para um ícone existente: substitui exatamente aquele ícone.
+     * - Se targetIndex >= size (slot "+"): adiciona sem substituir os outros (até MAX_DOCK_APPS).
+     */
+    suspend fun placeAppInDockAt(componentKey: String, targetIndex: Int?) {
+        dataStore.edit { prefs ->
+            val list = parseStringList(prefs[Keys.DOCK_APPS_JSON]).toMutableList()
+            val existingIdx = list.indexOf(componentKey)
+
+            if (targetIndex == null || targetIndex >= list.size) {
+                if (existingIdx < 0 && list.size < MAX_DOCK_APPS) {
+                    list.add(componentKey)
+                }
+            } else {
+                val safeTarget = targetIndex.coerceIn(0, list.lastIndex)
+                if (existingIdx >= 0) {
+                    val tmp = list[safeTarget]
+                    list[safeTarget] = componentKey
+                    list[existingIdx] = tmp
+                } else {
+                    list[safeTarget] = componentKey
+                }
+            }
+            prefs[Keys.DOCK_APPS_JSON] = encodeStringList(list)
+        }
+    }
+
+    suspend fun moveDockAppToSlot(componentKey: String, targetIndex: Int?) {
+        if (targetIndex == null) return
+        dataStore.edit { prefs ->
+            val list = parseStringList(prefs[Keys.DOCK_APPS_JSON]).toMutableList()
+            val fromIdx = list.indexOf(componentKey)
+            if (fromIdx < 0 || list.isEmpty()) return@edit
+            val safeTarget = targetIndex.coerceIn(0, list.lastIndex)
+            if (fromIdx != safeTarget) {
+                val item = list.removeAt(fromIdx)
+                list.add(safeTarget, item)
+                prefs[Keys.DOCK_APPS_JSON] = encodeStringList(list)
+            }
+        }
+    }
+
     suspend fun setAppHidden(componentKey: String, hidden: Boolean) {
         dataStore.edit { prefs ->
             val current = (prefs[Keys.HIDDEN_APPS] ?: emptySet()).toMutableSet()

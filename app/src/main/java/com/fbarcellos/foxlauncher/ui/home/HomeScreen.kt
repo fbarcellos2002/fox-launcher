@@ -73,6 +73,7 @@ import com.fbarcellos.foxlauncher.ui.components.DockBar
 import com.fbarcellos.foxlauncher.ui.components.DragPayload
 import com.fbarcellos.foxlauncher.ui.components.FolderIconTile
 import com.fbarcellos.foxlauncher.ui.components.LauncherDragController
+import com.fbarcellos.foxlauncher.ui.components.SquircleShape
 import com.fbarcellos.foxlauncher.ui.components.WidgetStackCard
 import com.fbarcellos.foxlauncher.ui.theme.FoxOrange
 import kotlinx.coroutines.delay
@@ -377,23 +378,19 @@ fun HomeScreen(
                         val cellH = maxHeight / rows
                         val iconSize = if (cols >= 5) 48.dp else 54.dp
 
-                        // Moldura guia e destaque da célula alvo durante Drag-and-Drop
+                        // Guia discreto de alinhamento durante o arrasto (sem quadrados nas células vazias)
                         if (dragController.isDragging && pageIndex == pagerState.currentPage) {
                             val hovered = dragController.hoveredCell
                             for (r in 0 until rows) {
                                 for (c in 0 until cols) {
                                     val isHovered = hovered != null && hovered.first == r && hovered.second == c
-                                    val occupant = if (isHovered) {
-                                        HomeGridMath.itemAtCell(
-                                            items = layout.homeItems,
-                                            page = pageIndex,
-                                            row = r,
-                                            col = c,
-                                            ignoreId = draggedHomeItemId,
-                                        )
-                                    } else {
-                                        null
-                                    }
+                                    val occupant = HomeGridMath.itemAtCell(
+                                        items = layout.homeItems,
+                                        page = pageIndex,
+                                        row = r,
+                                        col = c,
+                                        ignoreId = draggedHomeItemId,
+                                    )
                                     val willMergeToFolder = isHovered &&
                                         dragController.payload !is DragPayload.FromHomeFolder &&
                                         (occupant is PlacedApp || occupant is PlacedFolder)
@@ -402,35 +399,48 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .offset(x = cellW * c, y = cellH * r)
                                             .width(cellW)
-                                            .height(cellH)
-                                            .padding(4.dp)
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .background(
-                                                when {
-                                                    willMergeToFolder -> FoxOrange.copy(alpha = 0.34f)
-                                                    isHovered -> Color.White.copy(alpha = 0.24f)
-                                                    else -> Color.White.copy(alpha = 0.05f)
-                                                },
-                                            )
-                                            .border(
-                                                width = if (isHovered) 2.dp else 0.5.dp,
-                                                color = when {
-                                                    willMergeToFolder -> FoxOrange
-                                                    isHovered -> Color.White.copy(alpha = 0.85f)
-                                                    else -> Color.White.copy(alpha = 0.14f)
-                                                },
-                                                shape = RoundedCornerShape(18.dp),
-                                            ),
-                                        contentAlignment = Alignment.BottomCenter,
+                                            .height(cellH),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        if (willMergeToFolder) {
-                                            Text(
-                                                text = if (occupant is PlacedFolder) "+ Pasta" else "Criar pasta",
-                                                color = Color.White,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(bottom = 3.dp),
-                                            )
+                                        when {
+                                            willMergeToFolder -> {
+                                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(iconSize + 10.dp)
+                                                            .clip(SquircleShape)
+                                                            .background(FoxOrange.copy(alpha = 0.22f))
+                                                            .border(1.8.dp, FoxOrange, SquircleShape),
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = if (occupant is PlacedFolder) "+ Pasta" else "Criar pasta",
+                                                        color = Color.White,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                }
+                                            }
+
+                                            isHovered -> {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(iconSize + 8.dp)
+                                                        .clip(SquircleShape)
+                                                        .background(Color.White.copy(alpha = 0.10f))
+                                                        .border(1.2.dp, Color.White.copy(alpha = 0.48f), SquircleShape),
+                                                )
+                                            }
+
+                                            occupant == null -> {
+                                                // Ponto ultradiscreto marcando o alinhamento sem poluir o papel de parede
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(3.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color.White.copy(alpha = 0.20f)),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -592,6 +602,13 @@ fun HomeScreen(
                 }
             }
 
+            val isDraggingFromDock = dragController.payload is DragPayload.FromDockApp
+            val showAddDockSlot = dragController.isOverDock &&
+                !isDraggingFromDock &&
+                uiState.dockApps.size < LauncherPreferences.MAX_DOCK_APPS
+            val dockSlotCount = uiState.dockApps.size + if (showAddDockSlot) 1 else 0
+            val hoveredDockSlot = dragController.hoveredDockSlot(dockSlotCount)
+
             DockBar(
                 dockApps = uiState.dockApps,
                 iconCache = iconCache,
@@ -601,6 +618,8 @@ fun HomeScreen(
                 iconPackVersion = uiState.iconPackVersion,
                 draggedDockAppKey = draggedDockAppKey,
                 isDropHighlighted = dragController.isOverDock,
+                isDraggingFromDock = isDraggingFromDock,
+                hoveredSlotIndex = hoveredDockSlot,
                 onBoundsChanged = { rect -> dragController.dockBounds = rect },
                 onAppClick = onAppClick,
                 onAppLongClick = onDockAppLongClick,

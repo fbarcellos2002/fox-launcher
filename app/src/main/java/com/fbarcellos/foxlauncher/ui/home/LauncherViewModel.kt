@@ -304,6 +304,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleAppInDock(app: AppInfo) = launch { preferences.toggleAppInDock(app.componentKey) }
     fun pinAppToDock(componentKey: String) = launch { preferences.pinAppToDock(componentKey) }
+    fun placeAppInDockAt(componentKey: String, targetIndex: Int?) = launch {
+        preferences.placeAppInDockAt(componentKey, targetIndex)
+    }
+    fun moveDockAppToSlot(componentKey: String, targetIndex: Int?) = launch {
+        preferences.moveDockAppToSlot(componentKey, targetIndex)
+    }
     fun setAppHidden(app: AppInfo, hidden: Boolean) = launch { preferences.setAppHidden(app.componentKey, hidden) }
 
     // --- Pastas na Home ---

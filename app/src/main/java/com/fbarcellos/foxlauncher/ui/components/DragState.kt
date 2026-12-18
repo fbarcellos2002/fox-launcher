@@ -56,9 +56,17 @@ class LauncherDragController {
     val isOverDock: Boolean
         get() = payload != null &&
             payload !is DragPayload.FromHomeFolder &&
-            payload !is DragPayload.FromDockApp &&
             !dockBounds.isEmpty &&
             dockBounds.contains(pointerInRoot)
+
+    /**
+     * Retorna o índice do slot sob o dedo na barra inferior (Dock), ou null se fora do Dock.
+     */
+    fun hoveredDockSlot(slotCount: Int): Int? {
+        if (!isOverDock || slotCount <= 0 || dockBounds.width <= 0f) return null
+        val relX = (pointerInRoot.x - dockBounds.left).coerceIn(0f, dockBounds.width - 1f)
+        return ((relX / dockBounds.width) * slotCount).toInt().coerceIn(0, slotCount - 1)
+    }
 
     /**
      * Retorna (row, col) da célula da Home sob o dedo, ou null se fora da grade.
