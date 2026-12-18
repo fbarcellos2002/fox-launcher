@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.provider.AlarmClock
 import android.provider.Settings
 import android.widget.Toast
 import com.fbarcellos.foxlauncher.data.model.AppInfo
@@ -92,13 +91,6 @@ object SystemActions {
         runCatching { context.startActivity(intent) }
     }
 
-    fun openClockApp(context: Context) {
-        val intent = Intent(AlarmClock.ACTION_SHOW_ALARMS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { context.startActivity(intent) }
-    }
-
     fun openWallpaperPicker(context: Context) {
         val intent = Intent(Intent.ACTION_SET_WALLPAPER)
         runCatching {
@@ -108,13 +100,6 @@ object SystemActions {
 
     fun openNotificationAccessSettings(context: Context) {
         val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-        runCatching { context.startActivity(intent) }.onFailure {
-            runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
-        }
-    }
-
-    fun openAccessibilitySettings(context: Context) {
-        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         runCatching { context.startActivity(intent) }.onFailure {
             runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
         }

@@ -72,7 +72,8 @@ class LauncherDragController {
     }
 
     /**
-     * Retorna (row, col) da célula da Home sob o dedo, ou null se fora da grade.
+     * Retorna (row, col) da célula da Home sob o dedo (fazendo clamp suave nas margens da Home
+     * para nunca perder um app arrastado da gaveta), ou null se sobre Remover/Dock.
      */
     val hoveredCell: Pair<Int, Int>?
         get() {
@@ -80,7 +81,6 @@ class LauncherDragController {
             if (homeGridBounds.isEmpty || homeGridBounds.width <= 0f || homeGridBounds.height <= 0f) {
                 return null
             }
-            if (!homeGridBounds.contains(pointerInRoot)) return null
 
             val relX = (pointerInRoot.x - homeGridBounds.left).coerceIn(0f, homeGridBounds.width - 1f)
             val relY = (pointerInRoot.y - homeGridBounds.top).coerceIn(0f, homeGridBounds.height - 1f)

@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -167,6 +169,8 @@ fun AppDrawerSheet(
         settings.gridColumns
     }
     val effectiveDrawerRows = if (config.screenHeightDp < 520) 3 else settings.drawerRows
+    val baseDrawerIconSize = if (effectiveGridColumns >= 5) 46.dp else 52.dp
+    val drawerIconSize = (baseDrawerIconSize * (settings.iconScalePercent / 100f)).coerceIn(30.dp, 60.dp)
 
     val scrimAlpha = if (settings.enableBlur) 0.58f else 0.86f
     val showAlphaBar = settings.drawerMode == DrawerMode.VERTICAL &&
@@ -176,18 +180,30 @@ fun AppDrawerSheet(
         entries.isNotEmpty()
 
     val dismissThresholdPx = with(LocalDensity.current) { 88.dp.toPx() }
+    var isHoldingTile by remember { mutableStateOf(false) }
     var pullDownOffsetPx by remember { mutableFloatStateOf(0f) }
     val animatedPullOffset by animateFloatAsState(
         targetValue = pullDownOffsetPx,
         label = "drawerPullDown",
     )
-    val draggingToHomeState by rememberUpdatedState(isDraggingToHome)
+    val blockDrawerGestures by rememberUpdatedState(isDraggingToHome || isHoldingTile)
     val currentOnDismiss by rememberUpdatedState(onDismiss)
 
-    // Captura arrasto para baixo quando a lista vertical chega ao topo (ou na busca)
+    LaunchedEffect(isDraggingToHome, isHoldingTile) {
+        if (isDraggingToHome || isHoldingTile) {
+            pullDownOffsetPx = 0f
+        }
+    }
+
+    // Captura arrasto para baixo quando a lista vertical chega ao topo (ou na busca),
+    // mas NUNCA interfere enquanto o usuário segura/arrasta um app para a Tela Inicial!
     val drawerDismissNestedScroll = remember(dismissThresholdPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (blockDrawerGestures) {
+                    pullDownOffsetPx = 0f
+                    return Offset.Zero
+                }
                 if (pullDownOffsetPx > 0f && available.y < 0f) {
                     val next = (pullDownOffsetPx + available.y).coerceAtLeast(0f)
                     val consumedY = next - pullDownOffsetPx
@@ -202,7 +218,7 @@ fun AppDrawerSheet(
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
-                if (source == NestedScrollSource.UserInput && available.y > 0f && !draggingToHomeState) {
+                if (source == NestedScrollSource.UserInput && available.y > 0f && !blockDrawerGestures) {
                     pullDownOffsetPx = (pullDownOffsetPx + available.y)
                         .coerceAtMost(dismissThresholdPx * 2.4f)
                     return Offset(0f, available.y)
@@ -211,6 +227,10 @@ fun AppDrawerSheet(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
+                if (blockDrawerGestures) {
+                    pullDownOffsetPx = 0f
+                    return Velocity.Zero
+                }
                 if (pullDownOffsetPx > 0f) {
                     val shouldDismiss = pullDownOffsetPx >= dismissThresholdPx ||
                         (pullDownOffsetPx > dismissThresholdPx * 0.35f && available.y > 600f)
@@ -255,22 +275,17 @@ fun AppDrawerSheet(
         }
     }
 
-    // Quando o usuário arrasta um app da gaveta para a Home, deixamos a gaveta invisível (alpha = 0f)
-    // sem removê-la da composição, mantendo o gesto de arrasto vivo até soltar o dedo!
+    // Mantém estrutura fixa de Modifiers (clickable com enabled) para NUNCA cancelar o ponteiro
+    // durante o arrasto de um app da gaveta para a Tela Inicial!
     Box(
         modifier = modifier
             .fillMaxSize()
             .alpha(if (isDraggingToHome) 0f else 1f)
-            .then(
-                if (!isDraggingToHome) {
-                    Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    )
-                } else {
-                    Modifier
-                },
+            .clickable(
+                enabled = !isDraggingToHome,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
             ),
     ) {
         Column(
@@ -285,7 +300,10 @@ fun AppDrawerSheet(
                     detectVerticalDragGestures(
                         onDragStart = { pullDownOffsetPx = 0f },
                         onVerticalDrag = { _, dragAmount ->
-                            if (draggingToHomeState) return@detectVerticalDragGestures
+                            if (blockDrawerGestures) {
+                                pullDownOffsetPx = 0f
+                                return@detectVerticalDragGestures
+                            }
                             if (dragAmount > 0f || pullDownOffsetPx > 0f) {
                                 pullDownOffsetPx = (pullDownOffsetPx + dragAmount)
                                     .coerceIn(0f, dismissThresholdPx * 2.4f)
@@ -294,7 +312,7 @@ fun AppDrawerSheet(
                         onDragEnd = {
                             val shouldDismiss = pullDownOffsetPx >= dismissThresholdPx
                             pullDownOffsetPx = 0f
-                            if (shouldDismiss && !draggingToHomeState) {
+                            if (shouldDismiss && !blockDrawerGestures) {
                                 currentOnDismiss()
                             }
                         },
@@ -349,6 +367,7 @@ fun AppDrawerSheet(
                     } else {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(effectiveGridColumns),
+                            userScrollEnabled = !isHoldingTile && !isDraggingToHome,
                             contentPadding = PaddingValues(top = 6.dp, bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -360,13 +379,14 @@ fun AppDrawerSheet(
                                     iconCache = iconCache,
                                     onClick = { onAppClick(app) },
                                     onLongClick = { onAppLongClick(app) },
-                                    iconSize = if (settings.gridColumns >= 5) 48.dp else 54.dp,
+                                    iconSize = drawerIconSize,
                                     showLabel = true,
                                     onWallpaper = false,
                                     iconPackVersion = iconPackVersion,
                                     badgeCount = badgeCounts[app.packageName] ?: 0,
                                     badgeStyle = settings.badgeStyle,
                                     dragEnabled = true,
+                                    onHoldChange = { isHoldingTile = it },
                                     onDragStart = { pos -> onStartDragAppToHome(app, pos) },
                                     onDragMove = onDragMoveToHome,
                                     onDragEnd = onDragEndToHome,
@@ -391,6 +411,7 @@ fun AppDrawerSheet(
                         LazyVerticalGrid(
                             state = gridState,
                             columns = GridCells.Fixed(effectiveGridColumns),
+                            userScrollEnabled = !isHoldingTile && !isDraggingToHome,
                             contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -402,6 +423,7 @@ fun AppDrawerSheet(
                                 DrawerEntryTile(
                                     entry = entry,
                                     settings = settings,
+                                    iconSize = drawerIconSize,
                                     iconCache = iconCache,
                                     iconPackVersion = iconPackVersion,
                                     badgeCounts = badgeCounts,
@@ -409,6 +431,7 @@ fun AppDrawerSheet(
                                     onAppLongClick = onAppLongClick,
                                     onFolderClick = onFolderClick,
                                     onFolderLongClick = onFolderLongClick,
+                                    onHoldChange = { isHoldingTile = it },
                                     onStartDragAppToHome = onStartDragAppToHome,
                                     onDragMoveToHome = onDragMoveToHome,
                                     onDragEndToHome = onDragEndToHome,
@@ -468,6 +491,7 @@ fun AppDrawerSheet(
                     Column(modifier = Modifier.fillMaxSize()) {
                         HorizontalPager(
                             state = pagerState,
+                            userScrollEnabled = !isHoldingTile && !isDraggingToHome,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f),
@@ -485,6 +509,7 @@ fun AppDrawerSheet(
                                     DrawerEntryTile(
                                         entry = entry,
                                         settings = settings,
+                                        iconSize = drawerIconSize,
                                         iconCache = iconCache,
                                         iconPackVersion = iconPackVersion,
                                         badgeCounts = badgeCounts,
@@ -492,6 +517,7 @@ fun AppDrawerSheet(
                                         onAppLongClick = onAppLongClick,
                                         onFolderClick = onFolderClick,
                                         onFolderLongClick = onFolderLongClick,
+                                        onHoldChange = { isHoldingTile = it },
                                         onStartDragAppToHome = onStartDragAppToHome,
                                         onDragMoveToHome = onDragMoveToHome,
                                         onDragEndToHome = onDragEndToHome,
@@ -570,6 +596,7 @@ fun AppDrawerSheet(
 private fun DrawerEntryTile(
     entry: DrawerEntry,
     settings: LauncherSettings,
+    iconSize: Dp,
     iconCache: IconMemoryCache,
     iconPackVersion: Int,
     badgeCounts: Map<String, Int>,
@@ -577,13 +604,12 @@ private fun DrawerEntryTile(
     onAppLongClick: (AppInfo) -> Unit,
     onFolderClick: (DrawerFolder) -> Unit,
     onFolderLongClick: (DrawerFolder) -> Unit,
+    onHoldChange: (Boolean) -> Unit,
     onStartDragAppToHome: (AppInfo, Offset) -> Unit,
     onDragMoveToHome: (Offset) -> Unit,
     onDragEndToHome: () -> Unit,
     onDragCancelToHome: () -> Unit,
 ) {
-    val iconSize = if (settings.gridColumns >= 5) 48.dp else 54.dp
-
     when (entry) {
         is DrawerEntry.AppEntry -> {
             AppIconTile(
@@ -598,6 +624,7 @@ private fun DrawerEntryTile(
                 badgeCount = badgeCounts[entry.app.packageName] ?: 0,
                 badgeStyle = settings.badgeStyle,
                 dragEnabled = true,
+                onHoldChange = onHoldChange,
                 onDragStart = { pos -> onStartDragAppToHome(entry.app, pos) },
                 onDragMove = onDragMoveToHome,
                 onDragEnd = onDragEndToHome,
@@ -606,7 +633,9 @@ private fun DrawerEntryTile(
         }
 
         is DrawerEntry.FolderEntry -> {
-            val totalBadges = entry.apps.sumOf { badgeCounts[it.packageName] ?: 0 }
+            val totalBadges = remember(entry.apps, badgeCounts) {
+                entry.apps.sumOf { badgeCounts[it.packageName] ?: 0 }
+            }
             FolderIconTile(
                 folderId = entry.folder.id,
                 folderName = entry.folder.name,

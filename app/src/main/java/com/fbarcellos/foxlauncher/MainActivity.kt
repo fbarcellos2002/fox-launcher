@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -45,7 +46,6 @@ import com.fbarcellos.foxlauncher.data.model.LeftPageMode
 import com.fbarcellos.foxlauncher.data.model.PlacedApp
 import com.fbarcellos.foxlauncher.data.model.QuickNote
 import com.fbarcellos.foxlauncher.data.model.UpdateCheckResult
-import com.fbarcellos.foxlauncher.service.FoxAccessibilityService
 import com.fbarcellos.foxlauncher.service.FoxNotificationListenerService
 import com.fbarcellos.foxlauncher.system.SystemActions
 import com.fbarcellos.foxlauncher.ui.components.ActionSheetOrigin
@@ -178,6 +178,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        enableHighRefreshRate()
 
         appWidgetManager = AppWidgetManager.getInstance(applicationContext)
         appWidgetHost = AppWidgetHost(applicationContext, APPWIDGET_HOST_ID)
@@ -222,12 +223,10 @@ class MainActivity : ComponentActivity() {
             val isNotificationAccessGranted = remember(permissionRefreshTick) {
                 FoxNotificationListenerService.isPermissionGranted(this)
             }
-            val isAccessibilityLockEnabled = remember(permissionRefreshTick) {
-                FoxAccessibilityService.isEnabled(this)
-            }
             val isDefaultLauncher = remember(permissionRefreshTick) {
                 SystemActions.isDefaultHomeLauncher(this)
             }
+            val supportsWindowBlur = remember { supportsNativeWindowBlur() }
 
             val availableUpdate = (uiState.updateState as? UpdateCheckResult.Available)?.release
             val showDrawerVisibly = isDrawerOpen && !isSettingsOpen && !isWallpaperStudioOpen && !dragController.isDraggingFromDrawer
@@ -411,8 +410,9 @@ class MainActivity : ComponentActivity() {
                 themeMode = uiState.settings.themeMode,
                 colorSource = uiState.settings.colorSource,
             ) {
-                val homeBlurModifier = if (hasOverlay && uiState.settings.enableBlur) {
-                    Modifier.blur(18.dp)
+                // Evita blur duplo em GPU (mantém 120Hz estáveis): só usa Modifier.blur se o aparelho não suportar window blur nativo
+                val homeBlurModifier = if (hasOverlay && uiState.settings.enableBlur && !supportsWindowBlur) {
+                    Modifier.blur(16.dp)
                 } else {
                     Modifier
                 }
@@ -439,11 +439,7 @@ class MainActivity : ComponentActivity() {
                             isDrawerOpen = true
                         },
                         onExpandNotifications = { SystemActions.expandNotificationShade(this@MainActivity) },
-                        onDoubleTapEmptySpace = {
-                            if (uiState.settings.doubleTapToLock) handleDoubleTapLock()
-                        },
                         onOpenHomeMenu = { showHomeQuickMenu = true },
-                        onOpenClock = { SystemActions.openClockApp(this@MainActivity) },
                         onAppClick = { SystemActions.launchApp(this@MainActivity, it) },
                         onHomeAppLongClick = { app ->
                             selectedAppAction = SelectedAppAction(app, ActionSheetOrigin.HOME)
@@ -487,8 +483,10 @@ class MainActivity : ComponentActivity() {
 
                     AnimatedVisibility(
                         visible = isDrawerOpen && !isSettingsOpen && !isWallpaperStudioOpen,
-                        enter = slideInVertically(initialOffsetY = { it / 4 }) + fadeIn(),
-                        exit = slideOutVertically(targetOffsetY = { it / 4 }) + fadeOut(),
+                        enter = slideInVertically(animationSpec = tween(160), initialOffsetY = { it / 5 }) +
+                            fadeIn(animationSpec = tween(150)),
+                        exit = slideOutVertically(animationSpec = tween(140), targetOffsetY = { it / 5 }) +
+                            fadeOut(animationSpec = tween(130)),
                     ) {
                         AppDrawerSheet(
                             entries = uiState.drawerEntries,
@@ -599,8 +597,10 @@ class MainActivity : ComponentActivity() {
 
                     AnimatedVisibility(
                         visible = isSettingsOpen && !isWallpaperStudioOpen,
-                        enter = slideInVertically(initialOffsetY = { it / 5 }) + fadeIn(),
-                        exit = slideOutVertically(targetOffsetY = { it / 5 }) + fadeOut(),
+                        enter = slideInVertically(animationSpec = tween(160), initialOffsetY = { it / 6 }) +
+                            fadeIn(animationSpec = tween(150)),
+                        exit = slideOutVertically(animationSpec = tween(140), targetOffsetY = { it / 6 }) +
+                            fadeOut(animationSpec = tween(130)),
                     ) {
                         SettingsSheet(
                             settings = uiState.settings,
@@ -610,7 +610,6 @@ class MainActivity : ComponentActivity() {
                             updateState = uiState.updateState,
                             iconCache = viewModel.iconCache,
                             isNotificationAccessGranted = isNotificationAccessGranted,
-                            isAccessibilityLockEnabled = isAccessibilityLockEnabled,
                             isDefaultLauncher = isDefaultLauncher,
                             onDrawerModeChange = viewModel::setDrawerMode,
                             onSearchBarPositionChange = viewModel::setSearchBarPosition,
@@ -618,14 +617,12 @@ class MainActivity : ComponentActivity() {
                             onShowAlphabetIndexChange = viewModel::setShowAlphabetIndex,
                             onThemeModeChange = viewModel::setThemeMode,
                             onColorSourceChange = viewModel::setColorSource,
-                            onThemedHomeIconsChange = viewModel::setThemedHomeIcons,
+                            onIconScalePercentChange = viewModel::setIconScalePercent,
                             onIconPackChange = viewModel::setIconPackPackage,
                             onBadgeStyleChange = viewModel::setBadgeStyle,
-                            onDoubleTapToLockChange = viewModel::setDoubleTapToLock,
                             onGridColumnsChange = viewModel::setGridColumns,
                             onHomeRowsChange = viewModel::setHomeRows,
                             onDrawerRowsChange = viewModel::setDrawerRows,
-                            onShowClockChange = viewModel::setShowClock,
                             onEnableBlurChange = viewModel::setEnableBlur,
                             onShowHomeLabelsChange = viewModel::setShowAppLabelsOnHome,
                             onLeftPageModeChange = viewModel::setLeftPageMode,
@@ -646,9 +643,6 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenNotificationAccessSettings = {
                                 SystemActions.openNotificationAccessSettings(this@MainActivity)
-                            },
-                            onOpenAccessibilitySettings = {
-                                SystemActions.openAccessibilitySettings(this@MainActivity)
                             },
                             onOpenDefaultLauncherSettings = ::promptSetDefaultLauncher,
                             onOpenWallpaperPicker = {
@@ -877,7 +871,6 @@ class MainActivity : ComponentActivity() {
                     DragPreviewOverlay(
                         dragController = dragController,
                         iconCache = viewModel.iconCache,
-                        themedIcons = uiState.settings.themedHomeIcons,
                         iconPackVersion = uiState.iconPackVersion,
                     )
                 }
@@ -892,6 +885,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        enableHighRefreshRate()
         permissionRefreshTick++
     }
 
@@ -1047,22 +1041,38 @@ class MainActivity : ComponentActivity() {
         runCatching { appWidgetHost.deleteAppWidgetId(appWidgetId) }
     }
 
-    private fun handleDoubleTapLock() {
-        if (!FoxAccessibilityService.lockScreen()) {
-            Toast.makeText(
-                this,
-                "Ative \"Bloqueio por duplo toque (Fox Launcher)\" em Acessibilidade.",
-                Toast.LENGTH_SHORT,
-            ).show()
-            SystemActions.openAccessibilitySettings(this)
+    private fun enableHighRefreshRate() {
+        runCatching {
+            val activeDisplay = display ?: return
+            val currentMode = activeDisplay.mode
+            val bestMode = activeDisplay.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+                ?: activeDisplay.supportedModes.maxByOrNull { it.refreshRate }
+                ?: return
+
+            val attrs = window.attributes
+            if (attrs.preferredDisplayModeId != bestMode.modeId || attrs.preferredRefreshRate != bestMode.refreshRate) {
+                attrs.preferredDisplayModeId = bestMode.modeId
+                attrs.preferredRefreshRate = bestMode.refreshRate
+                window.attributes = attrs
+            }
         }
+    }
+
+    private fun supportsNativeWindowBlur(): Boolean {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            runCatching { windowManager.isCrossWindowBlurEnabled }.getOrDefault(false)
     }
 
     private fun applyWindowBackgroundBlur(enabled: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching {
                 val canBlur = windowManager.isCrossWindowBlurEnabled
-                window.setBackgroundBlurRadius(if (enabled && canBlur) 44 else 0)
+                window.setBackgroundBlurRadius(if (enabled && canBlur) 40 else 0)
             }
         }
     }

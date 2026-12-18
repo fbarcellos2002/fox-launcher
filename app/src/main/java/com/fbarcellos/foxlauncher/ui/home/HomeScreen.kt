@@ -2,11 +2,6 @@ package com.fbarcellos.foxlauncher.ui.home
 
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,30 +34,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
 import com.fbarcellos.foxlauncher.data.LauncherPreferences
@@ -83,9 +69,6 @@ import com.fbarcellos.foxlauncher.ui.components.SquircleShape
 import com.fbarcellos.foxlauncher.ui.components.WidgetStackCard
 import com.fbarcellos.foxlauncher.ui.notes.NotesSidePage
 import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @Composable
 fun HomeScreen(
@@ -100,9 +83,7 @@ fun HomeScreen(
     interactable: Boolean = true,
     onOpenDrawer: () -> Unit,
     onExpandNotifications: () -> Unit,
-    onDoubleTapEmptySpace: () -> Unit,
     onOpenHomeMenu: () -> Unit,
-    onOpenClock: () -> Unit,
     onAppClick: (AppInfo) -> Unit,
     onHomeAppLongClick: (AppInfo) -> Unit,
     onDockAppLongClick: (AppInfo) -> Unit,
@@ -414,15 +395,6 @@ fun HomeScreen(
                                             onExitWidgetEditMode()
                                         }
                                     },
-                                    onDoubleTap = {
-                                        if (interactable && !dragController.isInteractingWithTile) {
-                                            if (editingWidgetStackId != null) {
-                                                onExitWidgetEditMode()
-                                            } else {
-                                                onDoubleTapEmptySpace()
-                                            }
-                                        }
-                                    },
                                     onLongPress = {
                                         if (interactable && !dragController.isInteractingWithTile) {
                                             onExitWidgetEditMode()
@@ -438,15 +410,7 @@ fun HomeScreen(
                             .fillMaxSize()
                             .padding(horizontal = 12.dp),
                     ) {
-                        // Relógio limpo no topo da Página Principal (logicalPage == 0)
-                        if (logicalPage == 0 && settings.showClock) {
-                            HomeClockHeader(
-                                onClick = { if (interactable) onOpenClock() },
-                                modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
-                            )
-                        } else {
-                            Spacer(modifier = Modifier.height(10.dp))
-                        }
+                        Spacer(modifier = Modifier.height(10.dp))
 
                         // Grade livre multipágina (permite espaços vazios em qualquer célula!)
                         BoxWithConstraints(
@@ -472,11 +436,14 @@ fun HomeScreen(
                             val cellHPx = with(density) { cellH.toPx() }
                             val showLabelsNow = settings.showAppLabelsOnHome && cellH >= 64.dp
                             val minCellSide = minOf(cellW, cellH)
-                            val iconSize = if (showLabelsNow) {
-                                (minCellSide * 0.58f).coerceIn(32.dp, 56.dp)
+                            val scaleFactor = settings.iconScalePercent / 100f
+                            val baseIcon = if (showLabelsNow) {
+                                (minCellSide * 0.56f).coerceIn(32.dp, 54.dp)
                             } else {
-                                (minCellSide * 0.68f).coerceIn(34.dp, 60.dp)
+                                (minCellSide * 0.66f).coerceIn(34.dp, 58.dp)
                             }
+                            val maxIconForCell = (minCellSide * 0.78f).coerceAtLeast(32.dp)
+                            val iconSize = (baseIcon * scaleFactor).coerceIn(28.dp, minOf(62.dp, maxIconForCell))
 
                             // Guia discreto de alinhamento durante o arrasto (sem quadrados nas células vazias)
                             if (dragController.isDragging && pagerIndex == pagerState.currentPage) {
@@ -610,7 +577,6 @@ fun HomeScreen(
                                                 iconSize = iconSize,
                                                 showLabel = showLabelsNow,
                                                 onWallpaper = true,
-                                                themed = settings.themedHomeIcons,
                                                 iconPackVersion = uiState.iconPackVersion,
                                                 badgeCount = uiState.badgeCounts[app.packageName] ?: 0,
                                                 badgeStyle = settings.badgeStyle,
@@ -648,7 +614,6 @@ fun HomeScreen(
                                             iconSize = iconSize,
                                             showLabel = showLabelsNow,
                                             onWallpaper = true,
-                                            themed = settings.themedHomeIcons,
                                             iconPackVersion = uiState.iconPackVersion,
                                             badgeCount = folderBadges,
                                             badgeStyle = settings.badgeStyle,
@@ -785,7 +750,7 @@ fun HomeScreen(
                     iconCache = iconCache,
                     badgeCounts = uiState.badgeCounts,
                     badgeStyle = settings.badgeStyle,
-                    themedIcons = settings.themedHomeIcons,
+                    iconScalePercent = settings.iconScalePercent,
                     iconPackVersion = uiState.iconPackVersion,
                     draggedDockAppKey = draggedDockAppKey,
                     isDropHighlighted = dragController.isOverDock,
@@ -804,118 +769,6 @@ fun HomeScreen(
                 )
             } else {
                 Spacer(modifier = Modifier.height(10.dp))
-            }
-        }
-    }
-}
-
-private val ClockTextShadow = Shadow(
-    color = Color.Black.copy(alpha = 0.55f),
-    offset = Offset(0f, 2f),
-    blurRadius = 8f,
-)
-
-@Composable
-private fun HomeClockHeader(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val config = LocalConfiguration.current
-    val isLandscapeOrLowHeight = config.screenWidthDp > config.screenHeightDp || config.screenHeightDp < 540
-    val isCompactPortrait = !isLandscapeOrLowHeight && (config.screenHeightDp < 700 || config.screenWidthDp < 360)
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-
-    DisposableEffect(context) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                nowMillis = System.currentTimeMillis()
-            }
-        }
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_TIME_TICK)
-            addAction(Intent.ACTION_TIME_CHANGED)
-            addAction(Intent.ACTION_TIMEZONE_CHANGED)
-        }
-        ContextCompat.registerReceiver(
-            context,
-            receiver,
-            filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
-        onDispose {
-            runCatching { context.unregisterReceiver(receiver) }
-        }
-    }
-
-    val is24Hour = DateFormat.is24HourFormat(context)
-    val locale = remember { Locale.forLanguageTag("pt-BR") }
-    val timeText = remember(nowMillis, is24Hour) {
-        val pattern = if (is24Hour) "HH:mm" else "h:mm"
-        SimpleDateFormat(pattern, locale).format(Date(nowMillis))
-    }
-    val dateText = remember(nowMillis) {
-        val raw = SimpleDateFormat("EEEE, d 'de' MMM", locale).format(Date(nowMillis))
-        raw.replaceFirstChar { ch ->
-            if (ch.isLowerCase()) ch.titlecase(locale) else ch.toString()
-        }
-    }
-
-    Box(
-        modifier = modifier.fillMaxWidth(),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (isLandscapeOrLowHeight) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = onClick)
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = timeText,
-                    style = MaterialTheme.typography.headlineMedium.copy(shadow = ClockTextShadow),
-                    fontWeight = FontWeight.Light,
-                    color = Color.White,
-                )
-                Text(
-                    text = "•",
-                    color = Color.White.copy(alpha = 0.7f),
-                )
-                Text(
-                    text = dateText,
-                    style = MaterialTheme.typography.bodyMedium.copy(shadow = ClockTextShadow),
-                    color = Color.White.copy(alpha = 0.90f),
-                )
-            }
-        } else {
-            Column(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable(onClick = onClick)
-                    .padding(horizontal = 24.dp, vertical = if (isCompactPortrait) 2.dp else 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = timeText,
-                    style = MaterialTheme.typography.displayLarge.copy(
-                        fontSize = if (isCompactPortrait) 44.sp else 56.sp,
-                        lineHeight = if (isCompactPortrait) 48.sp else 62.sp,
-                        shadow = ClockTextShadow,
-                    ),
-                    color = Color.White,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = dateText,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = if (isCompactPortrait) 14.sp else 16.sp,
-                        shadow = ClockTextShadow,
-                    ),
-                    color = Color.White.copy(alpha = 0.90f),
-                )
             }
         }
     }

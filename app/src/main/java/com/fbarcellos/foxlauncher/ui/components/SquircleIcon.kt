@@ -35,7 +35,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -71,37 +70,27 @@ fun SquircleAppIcon(
     app: AppInfo,
     iconCache: IconMemoryCache,
     size: Dp = 54.dp,
-    themed: Boolean = false,
     iconPackVersion: Int = 0,
     badgeCount: Int = 0,
     badgeStyle: BadgeStyle = BadgeStyle.OFF,
     modifier: Modifier = Modifier,
 ) {
-    val bgArgb = if (themed) MaterialTheme.colorScheme.primaryContainer.toArgb() else 0
-    val fgArgb = if (themed) MaterialTheme.colorScheme.onPrimaryContainer.toArgb() else 0
-
     // Fast-path sem coroutine nem alocação de string quando o ícone já está no LruCache
-    var iconBitmap by remember(app.componentKey, themed, bgArgb, fgArgb, iconPackVersion) {
+    var iconBitmap by remember(app.componentKey, iconPackVersion) {
         mutableStateOf(
             iconCache.getCached(
                 componentKey = app.componentKey,
-                themed = themed,
-                bgArgb = bgArgb,
-                fgArgb = fgArgb,
                 packVersion = iconPackVersion,
             ),
         )
     }
 
     if (iconBitmap == null) {
-        LaunchedEffect(app.componentKey, themed, bgArgb, fgArgb, iconPackVersion) {
+        LaunchedEffect(app.componentKey, iconPackVersion) {
             iconBitmap = iconCache.loadIcon(
                 componentKey = app.componentKey,
                 packageName = app.packageName,
                 activityName = app.activityName,
-                themed = themed,
-                bgArgb = bgArgb,
-                fgArgb = fgArgb,
                 packVersion = iconPackVersion,
             )
         }
@@ -343,7 +332,6 @@ fun AppIconTile(
     iconSize: Dp = 54.dp,
     showLabel: Boolean = true,
     onWallpaper: Boolean = false,
-    themed: Boolean = false,
     iconPackVersion: Int = 0,
     badgeCount: Int = 0,
     badgeStyle: BadgeStyle = BadgeStyle.OFF,
@@ -382,7 +370,6 @@ fun AppIconTile(
             app = app,
             iconCache = iconCache,
             size = iconSize,
-            themed = themed,
             iconPackVersion = iconPackVersion,
             badgeCount = badgeCount,
             badgeStyle = badgeStyle,
@@ -413,7 +400,6 @@ fun FolderIconTile(
     iconSize: Dp = 54.dp,
     showLabel: Boolean = true,
     onWallpaper: Boolean = true,
-    themed: Boolean = false,
     iconPackVersion: Int = 0,
     badgeCount: Int = 0,
     badgeStyle: BadgeStyle = BadgeStyle.OFF,
@@ -468,12 +454,12 @@ fun FolderIconTile(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        MiniFolderSlot(previewApps.getOrNull(0), iconCache, themed, iconPackVersion)
-                        MiniFolderSlot(previewApps.getOrNull(1), iconCache, themed, iconPackVersion)
+                        MiniFolderSlot(previewApps.getOrNull(0), iconCache, iconPackVersion)
+                        MiniFolderSlot(previewApps.getOrNull(1), iconCache, iconPackVersion)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        MiniFolderSlot(previewApps.getOrNull(2), iconCache, themed, iconPackVersion)
-                        MiniFolderSlot(previewApps.getOrNull(3), iconCache, themed, iconPackVersion)
+                        MiniFolderSlot(previewApps.getOrNull(2), iconCache, iconPackVersion)
+                        MiniFolderSlot(previewApps.getOrNull(3), iconCache, iconPackVersion)
                     }
                 }
             }
@@ -505,7 +491,6 @@ fun FolderIconTile(
 private fun MiniFolderSlot(
     app: AppInfo?,
     iconCache: IconMemoryCache,
-    themed: Boolean,
     iconPackVersion: Int,
 ) {
     if (app != null) {
@@ -513,7 +498,6 @@ private fun MiniFolderSlot(
             app = app,
             iconCache = iconCache,
             size = 18.dp,
-            themed = themed,
             iconPackVersion = iconPackVersion,
         )
     } else {

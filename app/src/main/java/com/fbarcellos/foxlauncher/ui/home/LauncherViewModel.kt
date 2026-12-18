@@ -304,14 +304,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setShowAlphabetIndex(show: Boolean) = launch { preferences.setShowAlphabetIndex(show) }
     fun setThemeMode(mode: ThemeMode) = launch { preferences.setThemeMode(mode) }
     fun setColorSource(source: ColorSource) = launch { preferences.setColorSource(source) }
-    fun setThemedHomeIcons(enabled: Boolean) = launch { preferences.setThemedHomeIcons(enabled) }
     fun setIconPackPackage(packPkg: String) = launch { preferences.setIconPackPackage(packPkg) }
+    fun setIconScalePercent(percent: Int) = launch { preferences.setIconScalePercent(percent) }
     fun setBadgeStyle(style: BadgeStyle) = launch { preferences.setBadgeStyle(style) }
-    fun setDoubleTapToLock(enabled: Boolean) = launch { preferences.setDoubleTapToLock(enabled) }
     fun setGridColumns(columns: Int) = launch { preferences.setGridColumns(columns) }
     fun setHomeRows(rows: Int) = launch { preferences.setHomeRows(rows) }
     fun setDrawerRows(rows: Int) = launch { preferences.setDrawerRows(rows) }
-    fun setShowClock(show: Boolean) = launch { preferences.setShowClock(show) }
     fun setEnableBlur(enable: Boolean) = launch { preferences.setEnableBlur(enable) }
     fun setShowAppLabelsOnHome(show: Boolean) = launch { preferences.setShowAppLabelsOnHome(show) }
     fun setLeftPageMode(mode: LeftPageMode) = launch { preferences.setLeftPageMode(mode) }

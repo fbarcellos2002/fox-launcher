@@ -51,14 +51,12 @@ class LauncherPreferences(context: Context) {
         val SHOW_ALPHABET_INDEX = booleanPreferencesKey("show_alphabet_index")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val COLOR_SOURCE = stringPreferencesKey("color_source")
-        val THEMED_HOME_ICONS = booleanPreferencesKey("themed_home_icons")
         val ICON_PACK_PACKAGE = stringPreferencesKey("icon_pack_package")
+        val ICON_SCALE_PERCENT = intPreferencesKey("icon_scale_percent")
         val BADGE_STYLE = stringPreferencesKey("badge_style")
-        val DOUBLE_TAP_LOCK = booleanPreferencesKey("double_tap_lock")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val HOME_ROWS = intPreferencesKey("home_rows")
         val DRAWER_ROWS = intPreferencesKey("drawer_rows")
-        val SHOW_CLOCK = booleanPreferencesKey("show_clock")
         val ENABLE_BLUR = booleanPreferencesKey("enable_blur")
         val SHOW_HOME_LABELS = booleanPreferencesKey("show_home_labels")
         val LEFT_PAGE_MODE = stringPreferencesKey("left_page_mode")
@@ -89,14 +87,12 @@ class LauncherPreferences(context: Context) {
             showAlphabetIndex = prefs[Keys.SHOW_ALPHABET_INDEX] ?: true,
             themeMode = prefs.enumValue(Keys.THEME_MODE, ThemeMode.SYSTEM),
             colorSource = prefs.enumValue(Keys.COLOR_SOURCE, ColorSource.DYNAMIC_MATERIAL_YOU),
-            themedHomeIcons = prefs[Keys.THEMED_HOME_ICONS] ?: false,
             iconPackPackage = prefs[Keys.ICON_PACK_PACKAGE] ?: "",
+            iconScalePercent = (prefs[Keys.ICON_SCALE_PERCENT] ?: 90).coerceIn(65, 115),
             badgeStyle = prefs.enumValue(Keys.BADGE_STYLE, BadgeStyle.COUNT),
-            doubleTapToLock = prefs[Keys.DOUBLE_TAP_LOCK] ?: true,
             gridColumns = prefs.gridCols(),
             homeRows = prefs.homeRows(),
             drawerRows = (prefs[Keys.DRAWER_ROWS] ?: 5).coerceIn(4, 6),
-            showClock = prefs[Keys.SHOW_CLOCK] ?: true,
             enableBlur = prefs[Keys.ENABLE_BLUR] ?: true,
             showAppLabelsOnHome = prefs[Keys.SHOW_HOME_LABELS] ?: true,
             leftPageMode = prefs.enumValue(Keys.LEFT_PAGE_MODE, LeftPageMode.NOTES),
@@ -184,14 +180,12 @@ class LauncherPreferences(context: Context) {
     suspend fun setShowAlphabetIndex(show: Boolean) = editKey(Keys.SHOW_ALPHABET_INDEX, show)
     suspend fun setThemeMode(mode: ThemeMode) = editKey(Keys.THEME_MODE, mode.name)
     suspend fun setColorSource(source: ColorSource) = editKey(Keys.COLOR_SOURCE, source.name)
-    suspend fun setThemedHomeIcons(enabled: Boolean) = editKey(Keys.THEMED_HOME_ICONS, enabled)
     suspend fun setIconPackPackage(packPkg: String) = editKey(Keys.ICON_PACK_PACKAGE, packPkg)
+    suspend fun setIconScalePercent(percent: Int) = editKey(Keys.ICON_SCALE_PERCENT, percent.coerceIn(65, 115))
     suspend fun setBadgeStyle(style: BadgeStyle) = editKey(Keys.BADGE_STYLE, style.name)
-    suspend fun setDoubleTapToLock(enabled: Boolean) = editKey(Keys.DOUBLE_TAP_LOCK, enabled)
     suspend fun setGridColumns(columns: Int) = editKey(Keys.GRID_COLUMNS, columns.coerceIn(4, 5))
     suspend fun setHomeRows(rows: Int) = editKey(Keys.HOME_ROWS, rows.coerceIn(4, 6))
     suspend fun setDrawerRows(rows: Int) = editKey(Keys.DRAWER_ROWS, rows.coerceIn(4, 6))
-    suspend fun setShowClock(show: Boolean) = editKey(Keys.SHOW_CLOCK, show)
     suspend fun setEnableBlur(enable: Boolean) = editKey(Keys.ENABLE_BLUR, enable)
     suspend fun setShowAppLabelsOnHome(show: Boolean) = editKey(Keys.SHOW_HOME_LABELS, show)
     suspend fun setLeftPageMode(mode: LeftPageMode) = editKey(Keys.LEFT_PAGE_MODE, mode.name)
@@ -220,17 +214,22 @@ class LauncherPreferences(context: Context) {
             val list = parseStringList(prefs[Keys.DOCK_APPS_JSON]).toMutableList()
             val existingIdx = list.indexOf(componentKey)
 
-            if (targetIndex == null || targetIndex >= list.size) {
-                if (existingIdx < 0 && list.size < MAX_DOCK_APPS) list.add(componentKey)
-            } else {
-                val safeTarget = targetIndex.coerceIn(0, list.lastIndex)
-                if (existingIdx >= 0) {
-                    val tmp = list[safeTarget]
-                    list[safeTarget] = componentKey
-                    list[existingIdx] = tmp
-                } else {
-                    list[safeTarget] = componentKey
+            if (existingIdx >= 0) {
+                // App já está no Dock: apenas move/desloca para a nova posição
+                if (targetIndex != null && list.isNotEmpty()) {
+                    val safeTarget = targetIndex.coerceIn(0, list.lastIndex)
+                    if (existingIdx != safeTarget) {
+                        list.add(safeTarget, list.removeAt(existingIdx))
+                    }
                 }
+            } else if (list.size < MAX_DOCK_APPS) {
+                // Ainda há espaço no Dock: INSERE na posição escolhida empurrando os demais para o lado!
+                val insertAt = (targetIndex ?: list.size).coerceIn(0, list.size)
+                list.add(insertAt, componentKey)
+            } else if (targetIndex != null && list.isNotEmpty()) {
+                // Dock cheio (5 apps): substitui o ícone no slot escolhido
+                val safeTarget = targetIndex.coerceIn(0, list.lastIndex)
+                list[safeTarget] = componentKey
             }
             prefs[Keys.DOCK_APPS_JSON] = encodeStringList(list)
         }

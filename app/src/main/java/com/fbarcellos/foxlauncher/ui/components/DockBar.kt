@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -40,7 +41,7 @@ fun DockBar(
     iconCache: IconMemoryCache,
     badgeCounts: Map<String, Int>,
     badgeStyle: BadgeStyle,
-    themedIcons: Boolean,
+    iconScalePercent: Int,
     iconPackVersion: Int,
     draggedDockAppKey: String?,
     isDropHighlighted: Boolean,
@@ -58,18 +59,23 @@ fun DockBar(
 ) {
     val config = LocalConfiguration.current
     val isCompactHeight = config.screenHeightDp < 540
-    val dockIconSize = when {
+    val baseDockSize = when {
         isCompactHeight -> 38.dp
         config.screenWidthDp < 360 -> 44.dp
-        else -> 52.dp
+        else -> 50.dp
     }
+    val dockIconSize = (baseDockSize * (iconScalePercent / 100f)).coerceIn(30.dp, 58.dp)
     val dockVerticalPadding = if (isCompactHeight) 6.dp else 10.dp
 
-    val showAddSlot = isDropHighlighted &&
+    val willInsertWithSpace = isDropHighlighted &&
         !isDraggingFromDock &&
         dockApps.size < LauncherPreferences.MAX_DOCK_APPS
+    val willReplaceFullDock = isDropHighlighted &&
+        !isDraggingFromDock &&
+        dockApps.size >= LauncherPreferences.MAX_DOCK_APPS
 
-    val dividerColor = if (isDropHighlighted) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.22f)
+    val accent = MaterialTheme.colorScheme.primary
+    val dividerColor = if (isDropHighlighted) accent else Color.White.copy(alpha = 0.22f)
     val dividerHeight = if (isDropHighlighted) 1.5.dp else 0.75.dp
 
     Column(
@@ -108,7 +114,23 @@ fun DockBar(
             } else {
                 dockApps.forEachIndexed { index, app ->
                     val isDraggingThis = draggedDockAppKey == app.componentKey
-                    val isHoveredTarget = isDropHighlighted && hoveredSlotIndex == index && !isDraggingThis
+                    val showInsertBefore = willInsertWithSpace && hoveredSlotIndex == index
+                    val isHoveredReplaceOrReorder = isDropHighlighted &&
+                        hoveredSlotIndex == index &&
+                        !isDraggingThis &&
+                        (willReplaceFullDock || isDraggingFromDock)
+
+                    // Marcador fino de inserção à esquerda quando há espaço (empurra os demais para o lado)
+                    if (showInsertBefore) {
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 2.dp)
+                                .width(3.dp)
+                                .height(dockIconSize * 0.82f)
+                                .clip(RoundedCornerShape(50))
+                                .background(accent),
+                        )
+                    }
 
                     Box(
                         modifier = Modifier.weight(1f),
@@ -118,10 +140,10 @@ fun DockBar(
                             modifier = Modifier
                                 .clip(SquircleShape)
                                 .then(
-                                    if (isHoveredTarget) {
+                                    if (isHoveredReplaceOrReorder) {
                                         Modifier
-                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
-                                            .border(1.8.dp, MaterialTheme.colorScheme.primary, SquircleShape)
+                                            .background(accent.copy(alpha = 0.22f))
+                                            .border(1.8.dp, accent, SquircleShape)
                                     } else {
                                         Modifier
                                     },
@@ -137,7 +159,6 @@ fun DockBar(
                                 iconSize = dockIconSize,
                                 showLabel = false,
                                 onWallpaper = true,
-                                themed = themedIcons,
                                 iconPackVersion = iconPackVersion,
                                 badgeCount = badgeCounts[app.packageName] ?: 0,
                                 badgeStyle = badgeStyle,
@@ -154,7 +175,7 @@ fun DockBar(
                 }
 
                 // Slot "+" discreto à direita quando há vaga livre (< 5) durante o arrasto
-                if (showAddSlot) {
+                if (willInsertWithSpace) {
                     val isHoveredAdd = hoveredSlotIndex == dockApps.size
                     Box(
                         modifier = Modifier.weight(1f),
@@ -165,11 +186,11 @@ fun DockBar(
                                 .size(dockIconSize)
                                 .clip(SquircleShape)
                                 .background(
-                                    if (isHoveredAdd) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.12f),
+                                    if (isHoveredAdd) accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.12f),
                                 )
                                 .border(
                                     width = if (isHoveredAdd) 1.8.dp else 1.dp,
-                                    color = if (isHoveredAdd) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.35f),
+                                    color = if (isHoveredAdd) accent else Color.White.copy(alpha = 0.35f),
                                     shape = SquircleShape,
                                 ),
                             contentAlignment = Alignment.Center,
@@ -178,7 +199,7 @@ fun DockBar(
                                 painter = painterResource(R.drawable.ic_add),
                                 contentDescription = "Adicionar ao Dock",
                                 tint = Color.White,
-                                modifier = Modifier.size(22.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }

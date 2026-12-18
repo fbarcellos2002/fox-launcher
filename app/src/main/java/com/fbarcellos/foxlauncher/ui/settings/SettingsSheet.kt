@@ -35,6 +35,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -64,6 +65,7 @@ import com.fbarcellos.foxlauncher.data.model.SearchBarPosition
 import com.fbarcellos.foxlauncher.data.model.ThemeMode
 import com.fbarcellos.foxlauncher.data.model.UpdateCheckResult
 import com.fbarcellos.foxlauncher.ui.components.SquircleAppIcon
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -75,7 +77,6 @@ fun SettingsSheet(
     updateState: UpdateCheckResult,
     iconCache: IconMemoryCache,
     isNotificationAccessGranted: Boolean,
-    isAccessibilityLockEnabled: Boolean,
     isDefaultLauncher: Boolean,
     onDrawerModeChange: (DrawerMode) -> Unit,
     onSearchBarPositionChange: (SearchBarPosition) -> Unit,
@@ -83,14 +84,12 @@ fun SettingsSheet(
     onShowAlphabetIndexChange: (Boolean) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onColorSourceChange: (ColorSource) -> Unit,
-    onThemedHomeIconsChange: (Boolean) -> Unit,
+    onIconScalePercentChange: (Int) -> Unit,
     onIconPackChange: (String) -> Unit,
     onBadgeStyleChange: (BadgeStyle) -> Unit,
-    onDoubleTapToLockChange: (Boolean) -> Unit,
     onGridColumnsChange: (Int) -> Unit,
     onHomeRowsChange: (Int) -> Unit,
     onDrawerRowsChange: (Int) -> Unit,
-    onShowClockChange: (Boolean) -> Unit,
     onEnableBlurChange: (Boolean) -> Unit,
     onShowHomeLabelsChange: (Boolean) -> Unit,
     onLeftPageModeChange: (LeftPageMode) -> Unit,
@@ -102,7 +101,6 @@ fun SettingsSheet(
     onToggleWidgetEditMode: () -> Unit,
     onAddHomePage: () -> Unit,
     onOpenNotificationAccessSettings: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
     onOpenDefaultLauncherSettings: () -> Unit,
     onOpenWallpaperPicker: () -> Unit,
     onOpenGitHubRepo: () -> Unit,
@@ -155,7 +153,7 @@ fun SettingsSheet(
                     style = MaterialTheme.typography.titleLarge,
                 )
                 Text(
-                    text = "Versão ${BuildConfig.VERSION_NAME} • Leve e sem anúncios",
+                    text = "Versão ${BuildConfig.VERSION_NAME} • por Felipe Barcellos",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -436,12 +434,27 @@ fun SettingsSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
-                ToggleRow(
-                    title = "Ícones temáticos na Home (Material You)",
-                    subtitle = "Aplica o estilo monocromático colorido na Tela Inicial e Dock",
-                    checked = settings.themedHomeIcons,
-                    onCheckedChange = onThemedHomeIconsChange,
+                Spacer(modifier = Modifier.height(12.dp))
+                SectionSubLabel("Tamanho dos ícones (${settings.iconScalePercent}%)")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        75 to "Pequeno",
+                        85 to "Compacto",
+                        95 to "Médio",
+                        105 to "Grande",
+                    ).forEach { (pct, label) ->
+                        FilterChip(
+                            selected = settings.iconScalePercent in (pct - 3)..(pct + 3),
+                            onClick = { onIconScalePercentChange(pct) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                Slider(
+                    value = settings.iconScalePercent.toFloat(),
+                    onValueChange = { onIconScalePercentChange(it.roundToInt()) },
+                    valueRange = 65f..115f,
+                    modifier = Modifier.fillMaxWidth(),
                 )
 
                 HorizontalDivider(
@@ -469,8 +482,8 @@ fun SettingsSheet(
                 )
             }
 
-            // Badges de Notificação e Gestos
-            SettingsCard(title = "Notificações e Gestos") {
+            // Badges de Notificação
+            SettingsCard(title = "Notificações") {
                 SectionSubLabel("Badges nos ícones")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
@@ -497,29 +510,6 @@ fun SettingsSheet(
                     },
                     onClick = onOpenNotificationAccessSettings,
                 )
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 6.dp),
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
-                )
-
-                ToggleRow(
-                    title = "Duplo toque na Home para bloquear",
-                    subtitle = "Dois toques em espaço livre desligam a tela",
-                    checked = settings.doubleTapToLock,
-                    onCheckedChange = onDoubleTapToLockChange,
-                )
-
-                SettingsNavRow(
-                    iconRes = R.drawable.ic_lock,
-                    title = "Serviço de bloqueio (Acessibilidade)",
-                    subtitle = if (isAccessibilityLockEnabled) {
-                        "Ativo — bloqueio por duplo toque pronto"
-                    } else {
-                        "Toque para habilitar em Acessibilidade"
-                    },
-                    onClick = onOpenAccessibilitySettings,
-                )
             }
 
             // Tela Inicial, Páginas e Widgets
@@ -544,16 +534,6 @@ fun SettingsSheet(
                 }
                 HorizontalDivider(
                     modifier = Modifier.padding(vertical = 8.dp),
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
-                )
-                ToggleRow(
-                    title = "Relógio na página principal",
-                    subtitle = "Mostra hora e data limpas no topo da Página 1",
-                    checked = settings.showClock,
-                    onCheckedChange = onShowClockChange,
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 4.dp),
                     color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
                 )
                 ToggleRow(
@@ -646,6 +626,21 @@ fun SettingsSheet(
                     title = "Projeto no GitHub",
                     subtitle = "github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}",
                     onClick = onOpenGitHubRepo,
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 6.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                )
+                Text(
+                    text = "Desenvolvido por Felipe Barcellos",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Fox Launcher v${BuildConfig.VERSION_NAME} • Minimalista, fluidez até 120Hz+ e sem anúncios.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

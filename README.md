@@ -1,6 +1,6 @@
 # Fox Launcher 🦊
 
-Um launcher Android minimalista, extremamente leve, sem anúncios e focado em baixo consumo de memória, inspirado na ergonomia completa da **Samsung One UI Home** — feito sob medida para uso no dia a dia.
+Desenvolvido por **Felipe Barcellos** — um launcher Android minimalista, fluido (suporte nativo a **90Hz / 120Hz+**), extremamente leve, sem anúncios e focado em baixo consumo de memória, inspirado na ergonomia da **Samsung One UI Home**.
 
 ## Recursos
 
@@ -21,10 +21,10 @@ Um launcher Android minimalista, extremamente leve, sem anúncios e focado em ba
   - **Índice lateral alfabético A–Z** na gaveta vertical com bolha indicadora flutuante.
   - **Pastas dentro da gaveta**, **ordenação Alfabética ou Personalizada** e opção de ocultar apps.
 - **Badges de notificação:** bolinha ou contador numérico nos ícones e pastas (via serviço opcional de acesso a notificações).
-- **Duplo toque para bloquear a tela:** dois toques em espaço livre da Home desligam a tela preservando o desbloqueio biométrico (via serviço opcional de acessibilidade).
-- **Material You, Ícones Temáticos e Icon Packs:**
+- **Suporte a telas 90Hz / 120Hz+ e responsividade total:** seleção automática da maior taxa de atualização do aparelho e layouts adaptados para retrato e paisagem.
+- **Temas, Tamanho dos Ícones e Icon Packs:**
   - Cores dinâmicas do papel de parede, **Laranja Fox**, **Amorzinho 💙** (azul) ou **Vermelho & Preto** (rubro/monocromático), nos modos Sistema, Claro, Escuro e **AMOLED puro**.
-  - **Ícones temáticos (*Material You*)** na Tela Inicial e Dock.
+  - **Tamanho dos ícones configurável** (`65%`–`115%` com presets rápidos e ajuste fino).
   - Suporte a **Icon Packs da Play Store** (padrão ADW / Nova / Apex / Go).
 - **Atualizações via GitHub Releases:** verificador leve integrado que avisa quando sai uma nova release aqui no repositório e abre o download direto do `.apk`.
 - **Uso mínimo de memória:** zero dependências pesadas (sem Retrofit, OkHttp, Coil, Room ou analytics), cache LRU compacto de ícones com limpeza automática em `onTrimMemory`, sem anúncios e com R8 + `shrinkResources`.

@@ -23,7 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.IntOffset
@@ -44,7 +44,6 @@ import kotlin.math.roundToInt
 fun DragPreviewOverlay(
     dragController: LauncherDragController,
     iconCache: IconMemoryCache,
-    themedIcons: Boolean,
     iconPackVersion: Int,
 ) {
     val activeDrag = dragController.payload ?: return
@@ -60,7 +59,10 @@ fun DragPreviewOverlay(
                     y = (pos.y - iconHalfPx * 1.45f).roundToInt(),
                 )
             }
-            .scale(1.12f),
+            .graphicsLayer {
+                scaleX = 1.12f
+                scaleY = 1.12f
+            },
     ) {
         when (activeDrag) {
             is DragPayload.FromHomeWidget -> {
@@ -99,7 +101,6 @@ fun DragPreviewOverlay(
                     onLongClick = {},
                     iconSize = 60.dp,
                     showLabel = false,
-                    themed = themedIcons,
                     iconPackVersion = iconPackVersion,
                 )
             }
@@ -118,7 +119,6 @@ fun DragPreviewOverlay(
                     app = app,
                     iconCache = iconCache,
                     size = 60.dp,
-                    themed = themedIcons,
                     iconPackVersion = iconPackVersion,
                 )
             }
