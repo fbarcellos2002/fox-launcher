@@ -35,9 +35,13 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fbarcellos.foxlauncher.data.LauncherPreferences
+import com.fbarcellos.foxlauncher.data.NoteDocumentExporter
+import com.fbarcellos.foxlauncher.data.NoteExportFormat
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
+import com.fbarcellos.foxlauncher.data.model.LeftPageMode
 import com.fbarcellos.foxlauncher.data.model.PlacedApp
+import com.fbarcellos.foxlauncher.data.model.QuickNote
 import com.fbarcellos.foxlauncher.data.model.UpdateCheckResult
 import com.fbarcellos.foxlauncher.service.FoxAccessibilityService
 import com.fbarcellos.foxlauncher.service.FoxNotificationListenerService
@@ -80,8 +84,32 @@ class MainActivity : ComponentActivity() {
     private var pendingWidgetTargetPage: Int = 0
     private var pendingWidgetTargetStackId: String? = null
 
+    private var pendingExportNote: QuickNote? = null
+    private var pendingExportFormat: NoteExportFormat? = null
+
     private var homeReturnSignal by mutableIntStateOf(0)
     private var permissionRefreshTick by mutableIntStateOf(0)
+
+    private val createDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val uri = result.data?.data
+        val note = pendingExportNote
+        val format = pendingExportFormat
+        pendingExportNote = null
+        pendingExportFormat = null
+        if (result.resultCode == RESULT_OK && uri != null && note != null && format != null) {
+            runCatching {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    NoteDocumentExporter.writeToStream(note, format, out)
+                }
+            }.onSuccess {
+                Toast.makeText(this, "Nota salva (.${format.extension})!", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(this, "Não foi possível salvar o arquivo.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     private val bindWidgetLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -119,9 +147,23 @@ class MainActivity : ComponentActivity() {
             val dragController = rememberLauncherDragController()
             val coroutineScope = rememberCoroutineScope()
 
+            val hasLeftPage = uiState.settings.leftPageMode != LeftPageMode.OFF
+            val mainPagerIndex = if (hasLeftPage) 1 else 0
+            val totalPagerPages = uiState.layout.pageCount.coerceAtLeast(1) + if (hasLeftPage) 1 else 0
+
             val homePagerState = rememberPagerState(
-                pageCount = { uiState.layout.pageCount.coerceAtLeast(1) },
+                initialPage = mainPagerIndex,
+                pageCount = { totalPagerPages },
             )
+
+            // Mantém a tela inicial centralizada quando o usuário ativa/desativa a página à esquerda
+            var prevHasLeftPage by remember { mutableStateOf(hasLeftPage) }
+            LaunchedEffect(hasLeftPage) {
+                if (prevHasLeftPage != hasLeftPage) {
+                    prevHasLeftPage = hasLeftPage
+                    homePagerState.scrollToPage(mainPagerIndex)
+                }
+            }
 
             var isDrawerOpen by remember { mutableStateOf(false) }
             var isSettingsOpen by remember { mutableStateOf(false) }
@@ -149,17 +191,17 @@ class MainActivity : ComponentActivity() {
             val hasOverlay = showDrawerVisibly || isSettingsOpen || openFolderTarget != null
 
             // Rola para uma página recém-adicionada assim que o DataStore emitir o novo pageCount
-            LaunchedEffect(uiState.layout.pageCount, pendingScrollToPage) {
+            LaunchedEffect(totalPagerPages, pendingScrollToPage) {
                 val target = pendingScrollToPage ?: return@LaunchedEffect
-                if (target in 0 until uiState.layout.pageCount) {
+                if (target in 0 until totalPagerPages) {
                     homePagerState.animateScrollToPage(target)
                     pendingScrollToPage = null
                 }
             }
 
             // Garante que o pager nunca fique fora do intervalo se uma página vazia for removida
-            LaunchedEffect(uiState.layout.pageCount) {
-                val maxIdx = (uiState.layout.pageCount - 1).coerceAtLeast(0)
+            LaunchedEffect(totalPagerPages) {
+                val maxIdx = (totalPagerPages - 1).coerceAtLeast(0)
                 if (homePagerState.currentPage > maxIdx) {
                     homePagerState.scrollToPage(maxIdx)
                 }
@@ -176,8 +218,8 @@ class MainActivity : ComponentActivity() {
                     showHomeQuickMenu = false
                     showWidgetPicker = false
                     widgetEditMode = false
-                    if (homePagerState.currentPage != 0) {
-                        homePagerState.animateScrollToPage(0)
+                    if (homePagerState.currentPage != mainPagerIndex) {
+                        homePagerState.animateScrollToPage(mainPagerIndex)
                     }
                 }
             }
@@ -196,7 +238,8 @@ class MainActivity : ComponentActivity() {
                 val showAddSlot = overDock && !isFromDock && uiState.dockApps.size < LauncherPreferences.MAX_DOCK_APPS
                 val dockSlotCount = uiState.dockApps.size + if (showAddSlot) 1 else 0
                 val hoveredDockSlot = dragController.hoveredDockSlot(dockSlotCount)
-                val currentPage = homePagerState.currentPage
+                val currentLogicalPage = (homePagerState.currentPage - mainPagerIndex)
+                    .let { if (it == -1 && uiState.settings.leftPageMode == LeftPageMode.NOTES) 0 else it }
                 val payload = dragController.endDrag()
 
                 if (wasFromDrawer) isDrawerOpen = false
@@ -207,11 +250,10 @@ class MainActivity : ComponentActivity() {
                         overDock -> viewModel.placeAppInDockAt(payload.app.componentKey, hoveredDockSlot)
                         hoveredCell != null -> viewModel.dropDrawerAppOnHome(
                             componentKey = payload.app.componentKey,
-                            targetPage = currentPage,
+                            targetPage = currentLogicalPage,
                             targetRow = hoveredCell.first,
                             targetCol = hoveredCell.second,
                         )
-                        // Solto fora da grade e fora do Dock: cancela sem duplicar!
                     }
 
                     is DragPayload.FromHomeApp -> when {
@@ -222,7 +264,7 @@ class MainActivity : ComponentActivity() {
                         }
                         hoveredCell != null -> viewModel.moveHomeItemOrMerge(
                             itemId = payload.item.id,
-                            targetPage = currentPage,
+                            targetPage = currentLogicalPage,
                             targetRow = hoveredCell.first,
                             targetCol = hoveredCell.second,
                         )
@@ -232,7 +274,7 @@ class MainActivity : ComponentActivity() {
                         overRemove -> viewModel.deleteHomeFolder(payload.item.id)
                         hoveredCell != null -> viewModel.moveHomeItemOrMerge(
                             itemId = payload.item.id,
-                            targetPage = currentPage,
+                            targetPage = currentLogicalPage,
                             targetRow = hoveredCell.first,
                             targetCol = hoveredCell.second,
                         )
@@ -244,11 +286,33 @@ class MainActivity : ComponentActivity() {
                         hoveredCell != null -> {
                             viewModel.dropDrawerAppOnHome(
                                 componentKey = payload.app.componentKey,
-                                targetPage = currentPage,
+                                targetPage = currentLogicalPage,
                                 targetRow = hoveredCell.first,
                                 targetCol = hoveredCell.second,
                             )
                             viewModel.toggleAppInDock(payload.app)
+                        }
+                    }
+
+                    is DragPayload.FromHomeWidget -> when {
+                        overRemove -> {
+                            payload.stack.widgetIds.forEach { wId ->
+                                removeAppWidgetFromStack(payload.stack.id, wId)
+                            }
+                        }
+                        hoveredCell != null -> {
+                            val cols = uiState.settings.gridColumns
+                            val rows = uiState.settings.homeRows
+                            val spanC = payload.stack.spanCols.coerceIn(1, cols)
+                            val spanR = payload.stack.spanRows.coerceIn(1, rows)
+                            val targetRow = (hoveredCell.first - spanR / 2).coerceIn(0, (rows - spanR).coerceAtLeast(0))
+                            val targetCol = (hoveredCell.second - spanC / 2).coerceIn(0, (cols - spanC).coerceAtLeast(0))
+                            viewModel.moveHomeItemOrMerge(
+                                itemId = payload.stack.id,
+                                targetPage = currentLogicalPage,
+                                targetRow = targetRow,
+                                targetCol = targetCol,
+                            )
                         }
                     }
                 }
@@ -268,8 +332,8 @@ class MainActivity : ComponentActivity() {
                     isSettingsOpen -> isSettingsOpen = false
                     isDrawerOpen -> isDrawerOpen = false
                     widgetEditMode -> widgetEditMode = false
-                    homePagerState.currentPage != 0 -> {
-                        coroutineScope.launch { homePagerState.animateScrollToPage(0) }
+                    homePagerState.currentPage != mainPagerIndex -> {
+                        coroutineScope.launch { homePagerState.animateScrollToPage(mainPagerIndex) }
                     }
                 }
             }
@@ -300,6 +364,7 @@ class MainActivity : ComponentActivity() {
                         appWidgetManager = appWidgetManager,
                         widgetEditMode = widgetEditMode,
                         hasUpdateAvailable = availableUpdate != null,
+                        interactable = !hasOverlay,
                         onOpenDrawer = {
                             widgetEditMode = false
                             isDrawerOpen = true
@@ -324,12 +389,23 @@ class MainActivity : ComponentActivity() {
                             widgetPickerStackId = stackId
                             showWidgetPicker = true
                         },
+                        onEnterWidgetEditMode = { widgetEditMode = true },
                         onResizeWidgetStack = viewModel::resizeWidgetStack,
                         onMoveWidgetStack = viewModel::moveWidgetStack,
                         onRemoveWidgetFromStack = ::removeAppWidgetFromStack,
                         onExitWidgetEditMode = { widgetEditMode = false },
                         onUpdateBadgeClick = { showUpdateDialog = true },
                         onHomeDragEnd = ::completeDrag,
+                        onCreateNote = viewModel::createNote,
+                        onUpdateNote = viewModel::updateNote,
+                        onToggleNotePin = viewModel::toggleNotePin,
+                        onDeleteNote = viewModel::deleteNote,
+                        onAddTaskToNote = viewModel::addTaskToNote,
+                        onToggleNoteTask = viewModel::toggleNoteTask,
+                        onDeleteNoteTask = viewModel::deleteNoteTask,
+                        onClearCompletedTasks = viewModel::clearCompletedTasks,
+                        onExportNote = ::startNoteExport,
+                        onPrintNote = ::startNotePrint,
                         modifier = homeBlurModifier,
                     )
 
@@ -476,6 +552,7 @@ class MainActivity : ComponentActivity() {
                             onShowClockChange = viewModel::setShowClock,
                             onEnableBlurChange = viewModel::setEnableBlur,
                             onShowHomeLabelsChange = viewModel::setShowAppLabelsOnHome,
+                            onLeftPageModeChange = viewModel::setLeftPageMode,
                             onAutoCheckUpdatesChange = viewModel::setAutoCheckUpdates,
                             onUnhideApp = { viewModel.setAppHidden(it, hidden = false) },
                             onCheckUpdatesNow = { viewModel.checkForUpdates(silent = false) },
@@ -486,10 +563,10 @@ class MainActivity : ComponentActivity() {
                             },
                             onToggleWidgetEditMode = { widgetEditMode = true },
                             onAddHomePage = {
-                                val nextIndex = uiState.layout.pageCount
-                                    .coerceAtMost(LauncherPreferences.MAX_HOME_PAGES - 1)
+                                val nextPagerIdx = totalPagerPages
+                                    .coerceAtMost(LauncherPreferences.MAX_HOME_PAGES - 1 + mainPagerIndex)
                                 viewModel.addHomePage()
-                                pendingScrollToPage = nextIndex
+                                pendingScrollToPage = nextPagerIdx
                             },
                             onOpenNotificationAccessSettings = {
                                 SystemActions.openNotificationAccessSettings(this@MainActivity)
@@ -511,6 +588,8 @@ class MainActivity : ComponentActivity() {
 
                     selectedAppAction?.let { selection ->
                         val app = selection.app
+                        val currentLogicalPage = (homePagerState.currentPage - mainPagerIndex)
+                            .let { if (it == -1 && uiState.settings.leftPageMode == LeftPageMode.NOTES) 0 else it }
                         val isInHome = uiState.layout.homeItems.any {
                             it is PlacedApp && it.componentKey == app.componentKey
                         }
@@ -531,10 +610,10 @@ class MainActivity : ComponentActivity() {
                                 isDrawerOpen = false
                                 viewModel.shortcutsHelper.launchShortcut(shortcut.shortcutInfo)
                             },
-                            onToggleHome = { viewModel.toggleAppOnHome(app, homePagerState.currentPage) },
+                            onToggleHome = { viewModel.toggleAppOnHome(app, currentLogicalPage) },
                             onToggleDock = { viewModel.toggleAppInDock(app) },
                             onAddToHomeFolder = { viewModel.addAppToHomeFolder(it, app) },
-                            onCreateHomeFolderWithApp = { viewModel.createHomeFolder(it, app, homePagerState.currentPage) },
+                            onCreateHomeFolderWithApp = { viewModel.createHomeFolder(it, app, currentLogicalPage) },
                             onAddToDrawerFolder = { viewModel.addAppToDrawerFolder(it, app) },
                             onCreateDrawerFolderWithApp = { viewModel.createDrawerFolder(it, app) },
                             onMoveInDrawerOrder = { viewModel.moveDrawerEntry("app:${app.componentKey}", it) },
@@ -547,8 +626,10 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (showHomeQuickMenu) {
-                        val currentPageIsEmpty = uiState.layout.pageCount > 1 &&
-                            uiState.layout.homeItems.none { it.page == homePagerState.currentPage }
+                        val currentLogicalPage = homePagerState.currentPage - mainPagerIndex
+                        val currentPageIsEmpty = currentLogicalPage >= 0 &&
+                            uiState.layout.pageCount > 1 &&
+                            uiState.layout.homeItems.none { it.page == currentLogicalPage }
                         HomeQuickMenuSheet(
                             hasWidgets = uiState.hasWidgets,
                             canRemoveCurrentPage = currentPageIsEmpty,
@@ -568,14 +649,14 @@ class MainActivity : ComponentActivity() {
                             },
                             onAddPage = {
                                 showHomeQuickMenu = false
-                                val nextIndex = uiState.layout.pageCount
-                                    .coerceAtMost(LauncherPreferences.MAX_HOME_PAGES - 1)
+                                val nextPagerIdx = totalPagerPages
+                                    .coerceAtMost(LauncherPreferences.MAX_HOME_PAGES - 1 + mainPagerIndex)
                                 viewModel.addHomePage()
-                                pendingScrollToPage = nextIndex
+                                pendingScrollToPage = nextPagerIdx
                             },
                             onRemoveCurrentPage = {
                                 showHomeQuickMenu = false
-                                viewModel.removeEmptyPage(homePagerState.currentPage)
+                                viewModel.removeEmptyPage(currentLogicalPage)
                             },
                             onWallpaper = {
                                 showHomeQuickMenu = false
@@ -590,12 +671,14 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (showWidgetPicker) {
+                        val widgetTargetLogicalPage = (homePagerState.currentPage - mainPagerIndex)
+                            .let { if (it == -1 && uiState.settings.leftPageMode == LeftPageMode.NOTES) 0 else it }
                         WidgetPickerSheet(
                             appWidgetManager = appWidgetManager,
                             onSelectProvider = { provider ->
                                 startWidgetBinding(
                                     provider = provider,
-                                    targetPage = homePagerState.currentPage,
+                                    targetPage = widgetTargetLogicalPage,
                                     targetStackId = widgetPickerStackId,
                                 )
                             },
@@ -665,6 +748,27 @@ class MainActivity : ComponentActivity() {
             } else {
                 cancelPendingWidget()
             }
+        }
+    }
+
+    private fun startNoteExport(note: QuickNote, format: NoteExportFormat) {
+        pendingExportNote = note
+        pendingExportFormat = format
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = format.mimeType
+            putExtra(Intent.EXTRA_TITLE, NoteDocumentExporter.suggestedFileName(note, format))
+        }
+        runCatching { createDocumentLauncher.launch(intent) }.onFailure {
+            pendingExportNote = null
+            pendingExportFormat = null
+            Toast.makeText(this, "Nenhum seletor de arquivos disponível.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun startNotePrint(note: QuickNote) {
+        if (!NoteDocumentExporter.printNote(this, note)) {
+            Toast.makeText(this, "Serviço de impressão indisponível.", Toast.LENGTH_SHORT).show()
         }
     }
 

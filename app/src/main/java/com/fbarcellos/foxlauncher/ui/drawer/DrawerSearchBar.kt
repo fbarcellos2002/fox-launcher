@@ -35,7 +35,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
-import com.fbarcellos.foxlauncher.ui.theme.FoxOrange
 
 @Composable
 fun DrawerSearchBar(
@@ -92,7 +91,7 @@ fun DrawerSearchBar(
                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                     color = MaterialTheme.colorScheme.onSurface,
                 ),
-                cursorBrush = SolidColor(FoxOrange),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
                 modifier = Modifier.fillMaxWidth(),
@@ -180,7 +179,7 @@ fun DrawerSearchBar(
                         .padding(top = 7.dp, end = 7.dp)
                         .size(9.dp)
                         .clip(CircleShape)
-                        .background(FoxOrange),
+                        .background(MaterialTheme.colorScheme.primary),
                 )
             }
         }

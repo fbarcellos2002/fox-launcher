@@ -18,6 +18,7 @@ import com.fbarcellos.foxlauncher.data.model.DrawerMode
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
 import com.fbarcellos.foxlauncher.data.model.HomeLayoutState
 import com.fbarcellos.foxlauncher.data.model.LauncherSettings
+import com.fbarcellos.foxlauncher.data.model.LeftPageMode
 import com.fbarcellos.foxlauncher.data.model.PlacedApp
 import com.fbarcellos.foxlauncher.data.model.PlacedFolder
 import com.fbarcellos.foxlauncher.data.model.PlacedWidgetStack
@@ -280,7 +281,26 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setShowClock(show: Boolean) = launch { preferences.setShowClock(show) }
     fun setEnableBlur(enable: Boolean) = launch { preferences.setEnableBlur(enable) }
     fun setShowAppLabelsOnHome(show: Boolean) = launch { preferences.setShowAppLabelsOnHome(show) }
+    fun setLeftPageMode(mode: LeftPageMode) = launch { preferences.setLeftPageMode(mode) }
     fun setAutoCheckUpdates(enabled: Boolean) = launch { preferences.setAutoCheckUpdates(enabled) }
+
+    // --- Bloco de Notas & Tarefas ---
+
+    fun createNote(onCreated: (String) -> Unit) = launch {
+        val id = preferences.createNote()
+        onCreated(id)
+    }
+
+    fun updateNote(id: String, title: String, content: String) = launch {
+        preferences.updateNote(id, title, content)
+    }
+
+    fun toggleNotePin(id: String) = launch { preferences.toggleNotePin(id) }
+    fun deleteNote(id: String) = launch { preferences.deleteNote(id) }
+    fun addTaskToNote(noteId: String, text: String) = launch { preferences.addTaskToNote(noteId, text) }
+    fun toggleNoteTask(noteId: String, taskId: String) = launch { preferences.toggleNoteTask(noteId, taskId) }
+    fun deleteNoteTask(noteId: String, taskId: String) = launch { preferences.deleteNoteTask(noteId, taskId) }
+    fun clearCompletedTasks(noteId: String) = launch { preferences.clearCompletedTasks(noteId) }
 
     // --- Home Multipágina, Drag-and-Drop e Dock ---
 

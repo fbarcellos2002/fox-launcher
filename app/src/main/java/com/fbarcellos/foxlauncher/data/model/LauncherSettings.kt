@@ -33,6 +33,13 @@ enum class ThemeMode {
 enum class ColorSource {
     DYNAMIC_MATERIAL_YOU,
     FOX_ORANGE,
+    AMORZINHO_BLUE,
+}
+
+enum class LeftPageMode {
+    NOTES,
+    EXTRA_HOME_PAGE,
+    OFF,
 }
 
 @Immutable
@@ -53,5 +60,6 @@ data class LauncherSettings(
     val showClock: Boolean = true,
     val enableBlur: Boolean = true,
     val showAppLabelsOnHome: Boolean = true,
+    val leftPageMode: LeftPageMode = LeftPageMode.NOTES,
     val autoCheckUpdates: Boolean = true,
 )

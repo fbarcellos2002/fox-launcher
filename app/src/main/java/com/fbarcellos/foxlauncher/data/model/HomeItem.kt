@@ -56,12 +56,30 @@ data class DrawerFolder(
 )
 
 @Immutable
+data class NoteTask(
+    val id: String,
+    val text: String,
+    val done: Boolean = false,
+)
+
+@Immutable
+data class QuickNote(
+    val id: String,
+    val title: String,
+    val content: String,
+    val tasks: List<NoteTask> = emptyList(),
+    val updatedAt: Long,
+    val pinned: Boolean = false,
+)
+
+@Immutable
 data class HomeLayoutState(
     val pageCount: Int = 1,
     val dockKeys: List<String> = emptyList(),
     val homeItems: List<HomeItem> = emptyList(),
     val drawerFolders: List<DrawerFolder> = emptyList(),
     val drawerCustomOrder: List<String> = emptyList(),
+    val notes: List<QuickNote> = emptyList(),
     val hiddenKeys: Set<String> = emptySet(),
     val initialized: Boolean = false,
 )
@@ -124,7 +142,7 @@ object HomeGridMath {
         val totalPages = pageCount.coerceAtLeast(1)
 
         val pagesToCheck = buildList {
-            if (preferredPage in 0 until totalPages) add(preferredPage)
+            if (preferredPage == -1 || preferredPage in 0 until totalPages) add(preferredPage)
             for (p in 0 until totalPages) {
                 if (p != preferredPage) add(p)
             }

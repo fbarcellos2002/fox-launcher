@@ -12,12 +12,14 @@ import androidx.compose.ui.geometry.Rect
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 import com.fbarcellos.foxlauncher.data.model.PlacedApp
 import com.fbarcellos.foxlauncher.data.model.PlacedFolder
+import com.fbarcellos.foxlauncher.data.model.PlacedWidgetStack
 
 sealed interface DragPayload {
     data class FromDrawer(val app: AppInfo) : DragPayload
     data class FromHomeApp(val item: PlacedApp, val app: AppInfo) : DragPayload
     data class FromHomeFolder(val item: PlacedFolder, val previewApps: List<AppInfo>) : DragPayload
     data class FromDockApp(val app: AppInfo) : DragPayload
+    data class FromHomeWidget(val stack: PlacedWidgetStack) : DragPayload
 }
 
 @Stable
@@ -56,6 +58,7 @@ class LauncherDragController {
     val isOverDock: Boolean
         get() = payload != null &&
             payload !is DragPayload.FromHomeFolder &&
+            payload !is DragPayload.FromHomeWidget &&
             !dockBounds.isEmpty &&
             dockBounds.contains(pointerInRoot)
 

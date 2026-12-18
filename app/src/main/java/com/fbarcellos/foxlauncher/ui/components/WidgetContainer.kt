@@ -1,21 +1,28 @@
 package com.fbarcellos.foxlauncher.ui.components
 
 import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
+import android.content.Context
 import android.os.Bundle
 import android.util.SizeF
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
@@ -27,11 +34,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -39,11 +57,77 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.fbarcellos.foxlauncher.R
 import com.fbarcellos.foxlauncher.data.model.PlacedWidgetStack
-import com.fbarcellos.foxlauncher.ui.theme.FoxOrange
+import kotlin.math.hypot
 
 /**
- * Pilha de Widgets estilo One UI (suporta 1 widget ou vários empilhados com deslizamento horizontal)
- * + alças visuais de redimensionamento em largura/altura e movimentação no modo de edição.
+ * FrameLayout que detecta toque longo sobre um AppWidgetHostView sem quebrar
+ * os cliques ou rolagens normais dentro do widget.
+ */
+private class LongPressInterceptFrameLayout(
+    context: Context,
+    private var onLongPressTriggered: () -> Unit,
+) : FrameLayout(context) {
+
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private var downX = 0f
+    private var downY = 0f
+    private var interceptedLongPress = false
+
+    private val longPressRunnable = Runnable {
+        interceptedLongPress = true
+        onLongPressTriggered()
+    }
+
+    fun updateCallback(callback: () -> Unit) {
+        onLongPressTriggered = callback
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x
+                downY = ev.y
+                interceptedLongPress = false
+                removeCallbacks(longPressRunnable)
+                postDelayed(longPressRunnable, 420L)
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (!interceptedLongPress &&
+                    hypot((ev.x - downX).toDouble(), (ev.y - downY).toDouble()) > touchSlop
+                ) {
+                    removeCallbacks(longPressRunnable)
+                }
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPressRunnable)
+            }
+        }
+        return interceptedLongPress
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_UP ||
+            event.actionMasked == MotionEvent.ACTION_CANCEL
+        ) {
+            removeCallbacks(longPressRunnable)
+            interceptedLongPress = false
+        }
+        return interceptedLongPress || super.onTouchEvent(event)
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(longPressRunnable)
+        super.onDetachedFromWindow()
+    }
+}
+
+/**
+ * Pilha de Widgets estilo One UI (suporta 1 widget ou vários empilhados com deslizamento horizontal):
+ * - Segurar qualquer widget ativa o modo edição imediatamente.
+ * - No modo edição: arraste o widget diretamente pela tela para mover para qualquer célula ou página,
+ *   empilhe outros widgets ou redimensione largura/altura pelas alças visuais.
  */
 @Composable
 fun WidgetStackCard(
@@ -53,19 +137,36 @@ fun WidgetStackCard(
     editMode: Boolean,
     gridColumns: Int,
     gridRows: Int,
+    onEnterEditMode: () -> Unit,
+    onHoldChange: (Boolean) -> Unit,
+    onDragStart: (Offset) -> Unit,
+    onDragMove: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
     onAddToStack: () -> Unit,
     onResize: (deltaCols: Int, deltaRows: Int) -> Unit,
     onMove: (deltaPage: Int, deltaRow: Int, deltaCol: Int) -> Unit,
     onRemoveWidget: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptic = LocalHapticFeedback.current
+    val accentColor = MaterialTheme.colorScheme.primary
     val shape = RoundedCornerShape(24.dp)
     val pagerState = rememberPagerState(pageCount = { stack.widgetIds.size.coerceAtLeast(1) })
     val activeWidgetId = stack.widgetIds.getOrElse(pagerState.currentPage) { stack.widgetIds.first() }
 
+    var cardTopLeftInRoot by remember { mutableStateOf(Offset.Zero) }
+    val currentOnEnterEditMode by rememberUpdatedState(onEnterEditMode)
+    val currentOnHoldChange by rememberUpdatedState(onHoldChange)
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDragMove by rememberUpdatedState(onDragMove)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+    val currentOnDragCancel by rememberUpdatedState(onDragCancel)
+
     Box(
         modifier = modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords -> cardTopLeftInRoot = coords.positionInRoot() }
             .padding(4.dp),
     ) {
         BoxWithConstraints(
@@ -76,7 +177,7 @@ fun WidgetStackCard(
                     if (editMode) {
                         Modifier
                             .background(Color.Black.copy(alpha = 0.28f))
-                            .border(2.dp, FoxOrange, shape)
+                            .border(2.dp, accentColor, shape)
                     } else {
                         Modifier
                     },
@@ -85,6 +186,11 @@ fun WidgetStackCard(
             val widthDp = maxWidth.value.coerceAtLeast(80f)
             val heightDp = maxHeight.value.coerceAtLeast(80f)
 
+            val handleLongPress = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                currentOnEnterEditMode()
+            }
+
             if (stack.widgetIds.size == 1) {
                 SingleWidgetHostBox(
                     appWidgetId = stack.widgetIds.first(),
@@ -92,19 +198,21 @@ fun WidgetStackCard(
                     heightDp = heightDp,
                     appWidgetHost = appWidgetHost,
                     appWidgetManager = appWidgetManager,
+                    onLongPress = handleLongPress,
                 )
             } else {
                 HorizontalPager(
                     state = pagerState,
+                    userScrollEnabled = !editMode,
                     modifier = Modifier.fillMaxSize(),
                 ) { index ->
-                    val wId = stack.widgetIds[index]
                     SingleWidgetHostBox(
-                        appWidgetId = wId,
+                        appWidgetId = stack.widgetIds[index],
                         widthDp = widthDp,
                         heightDp = heightDp,
                         appWidgetHost = appWidgetHost,
                         appWidgetManager = appWidgetManager,
+                        onLongPress = handleLongPress,
                     )
                 }
 
@@ -125,16 +233,62 @@ fun WidgetStackCard(
                             modifier = Modifier
                                 .size(if (active) 7.dp else 5.dp)
                                 .clip(CircleShape)
-                                .background(if (active) FoxOrange else Color.White.copy(alpha = 0.55f)),
+                                .background(if (active) accentColor else Color.White.copy(alpha = 0.55f)),
                         )
                     }
                 }
             }
         }
 
-        // Controles visuais e alças de redimensionamento estilo One UI no modo edição
+        // Camada de arrasto livre + alças de redimensionamento quando em modo edição
         if (editMode) {
-            // Barra superior: Empilhar, mover e remover
+            // Arrastar em qualquer ponto central do widget move livremente pela grade e entre páginas!
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(shape)
+                    .background(Color.Black.copy(alpha = 0.18f))
+                    .pointerInput(stack.id) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = true)
+                            currentOnHoldChange(true)
+                            try {
+                                var pointerPos = down.position
+                                val dragChange = awaitTouchSlopOrCancellation(down.id) { change, _ ->
+                                    change.consume()
+                                    pointerPos = change.position
+                                }
+                                if (dragChange != null) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    currentOnDragStart(cardTopLeftInRoot + pointerPos)
+                                    val completed = drag(dragChange.id) { change ->
+                                        change.consume()
+                                        currentOnDragMove(cardTopLeftInRoot + change.position)
+                                    }
+                                    if (completed) currentOnDragEnd() else currentOnDragCancel()
+                                }
+                            } finally {
+                                currentOnHoldChange(false)
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xCC161616),
+                ) {
+                    Text(
+                        text = "Arraste para mover",
+                        color = Color.White.copy(alpha = 0.90f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+
+            // Barra superior: Empilhar, trocar página e remover
             Surface(
                 shape = RoundedCornerShape(50),
                 color = Color(0xE61C1614),
@@ -150,13 +304,13 @@ fun WidgetStackCard(
                     WidgetMiniChip(
                         iconRes = R.drawable.ic_stack,
                         contentDescription = "Empilhar outro widget",
-                        tint = FoxOrange,
+                        tint = accentColor,
                         onClick = onAddToStack,
                     )
+                    WidgetMiniTextChip("◀") { onMove(-1, 0, 0) }
+                    WidgetMiniTextChip("▶") { onMove(1, 0, 0) }
                     WidgetMiniTextChip("↑") { onMove(0, -1, 0) }
                     WidgetMiniTextChip("↓") { onMove(0, 1, 0) }
-                    WidgetMiniTextChip("←") { onMove(0, 0, -1) }
-                    WidgetMiniTextChip("→") { onMove(0, 0, 1) }
                     WidgetMiniChip(
                         iconRes = R.drawable.ic_delete,
                         contentDescription = "Remover widget",
@@ -220,6 +374,7 @@ private fun SingleWidgetHostBox(
     heightDp: Float,
     appWidgetHost: AppWidgetHost,
     appWidgetManager: AppWidgetManager,
+    onLongPress: () -> Unit,
 ) {
     val providerInfo = appWidgetManager.getAppWidgetInfo(appWidgetId)
     if (providerInfo == null) {
@@ -243,7 +398,7 @@ private fun SingleWidgetHostBox(
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                val container = FrameLayout(ctx).apply {
+                val container = LongPressInterceptFrameLayout(ctx, onLongPress).apply {
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -271,7 +426,8 @@ private fun SingleWidgetHostBox(
                 container
             },
             update = { container ->
-                val hostView = container.getChildAt(0) as? android.appwidget.AppWidgetHostView
+                container.updateCallback(onLongPress)
+                val hostView = container.getChildAt(0) as? AppWidgetHostView
                 hostView?.updateAppWidgetSize(
                     Bundle.EMPTY,
                     listOf(SizeF(widthDp, heightDp)),
@@ -319,7 +475,7 @@ private fun WidgetMiniTextChip(
         Text(
             text = label,
             color = Color.White,
-            fontSize = 13.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
         )
     }
@@ -333,14 +489,14 @@ private fun WidgetResizeHandle(
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(FoxOrange)
+            .background(MaterialTheme.colorScheme.primary)
             .clickable(onClick = onClick)
             .padding(horizontal = 7.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = Color.White,
+            color = MaterialTheme.colorScheme.onPrimary,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
         )

@@ -20,9 +20,12 @@ import com.fbarcellos.foxlauncher.data.model.HomeGridMath
 import com.fbarcellos.foxlauncher.data.model.HomeItem
 import com.fbarcellos.foxlauncher.data.model.HomeLayoutState
 import com.fbarcellos.foxlauncher.data.model.LauncherSettings
+import com.fbarcellos.foxlauncher.data.model.LeftPageMode
+import com.fbarcellos.foxlauncher.data.model.NoteTask
 import com.fbarcellos.foxlauncher.data.model.PlacedApp
 import com.fbarcellos.foxlauncher.data.model.PlacedFolder
 import com.fbarcellos.foxlauncher.data.model.PlacedWidgetStack
+import com.fbarcellos.foxlauncher.data.model.QuickNote
 import com.fbarcellos.foxlauncher.data.model.SearchBarPosition
 import com.fbarcellos.foxlauncher.data.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -56,12 +59,14 @@ class LauncherPreferences(context: Context) {
         val SHOW_CLOCK = booleanPreferencesKey("show_clock")
         val ENABLE_BLUR = booleanPreferencesKey("enable_blur")
         val SHOW_HOME_LABELS = booleanPreferencesKey("show_home_labels")
+        val LEFT_PAGE_MODE = stringPreferencesKey("left_page_mode")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
 
         val HOME_PAGE_COUNT = intPreferencesKey("home_page_count")
         val HOME_ITEMS_JSON = stringPreferencesKey("home_items_json")
         val DRAWER_FOLDERS_JSON = stringPreferencesKey("drawer_folders_json")
         val DRAWER_CUSTOM_ORDER_JSON = stringPreferencesKey("drawer_custom_order_json")
+        val NOTES_JSON = stringPreferencesKey("notes_json")
         val DOCK_APPS_JSON = stringPreferencesKey("dock_apps_json")
         val HIDDEN_APPS = stringSetPreferencesKey("hidden_apps")
         val INITIALIZED = booleanPreferencesKey("layout_initialized")
@@ -91,6 +96,7 @@ class LauncherPreferences(context: Context) {
             showClock = prefs[Keys.SHOW_CLOCK] ?: true,
             enableBlur = prefs[Keys.ENABLE_BLUR] ?: true,
             showAppLabelsOnHome = prefs[Keys.SHOW_HOME_LABELS] ?: true,
+            leftPageMode = prefs.enumValue(Keys.LEFT_PAGE_MODE, LeftPageMode.NOTES),
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
         )
     }
@@ -106,6 +112,7 @@ class LauncherPreferences(context: Context) {
             homeItems = homeItems,
             drawerFolders = parseDrawerFolders(prefs[Keys.DRAWER_FOLDERS_JSON]),
             drawerCustomOrder = parseStringList(prefs[Keys.DRAWER_CUSTOM_ORDER_JSON]),
+            notes = parseNotes(prefs[Keys.NOTES_JSON]),
             hiddenKeys = prefs[Keys.HIDDEN_APPS] ?: emptySet(),
             initialized = prefs[Keys.INITIALIZED] ?: false,
         )
@@ -180,6 +187,7 @@ class LauncherPreferences(context: Context) {
     suspend fun setShowClock(show: Boolean) = editKey(Keys.SHOW_CLOCK, show)
     suspend fun setEnableBlur(enable: Boolean) = editKey(Keys.ENABLE_BLUR, enable)
     suspend fun setShowAppLabelsOnHome(show: Boolean) = editKey(Keys.SHOW_HOME_LABELS, show)
+    suspend fun setLeftPageMode(mode: LeftPageMode) = editKey(Keys.LEFT_PAGE_MODE, mode.name)
     suspend fun setAutoCheckUpdates(enabled: Boolean) = editKey(Keys.AUTO_CHECK_UPDATES, enabled)
     suspend fun setLastUpdateCheck(timestampMs: Long) = editKey(Keys.LAST_UPDATE_CHECK_MS, timestampMs)
 
@@ -289,14 +297,14 @@ class LauncherPreferences(context: Context) {
         targetCol: Int,
     ) = editHome { items, cols, rows, pages ->
         val dragged = items.firstOrNull { it.id == itemId } ?: return@editHome null
-        val safePage = targetPage.coerceIn(0, MAX_HOME_PAGES - 1)
+        val safePage = targetPage.coerceIn(MIN_HOME_PAGE, MAX_HOME_PAGES - 1)
         val safeRow = targetRow.coerceIn(0, (rows - dragged.spanRows).coerceAtLeast(0))
         val safeCol = targetCol.coerceIn(0, (cols - dragged.spanCols).coerceAtLeast(0))
         if (dragged.page == safePage && dragged.row == safeRow && dragged.col == safeCol) {
             return@editHome null
         }
 
-        val nextPages = maxOf(pages, safePage + 1)
+        val nextPages = if (safePage >= 0) maxOf(pages, safePage + 1) else pages
         if (HomeGridMath.isAreaFree(items, safePage, safeRow, safeCol, dragged.spanCols, dragged.spanRows, cols, rows, dragged.id)) {
             val moved = items.map { if (it.id == dragged.id) it.withPosition(safePage, safeRow, safeCol) else it }
             return@editHome HomeEditResult(moved, nextPages)
@@ -355,12 +363,12 @@ class LauncherPreferences(context: Context) {
         targetRow: Int,
         targetCol: Int,
     ) = editHome { rawItems, cols, rows, pages ->
-        val safePage = targetPage.coerceIn(0, MAX_HOME_PAGES - 1)
+        val safePage = targetPage.coerceIn(MIN_HOME_PAGE, MAX_HOME_PAGES - 1)
         val safeRow = targetRow.coerceIn(0, rows - 1)
         val safeCol = targetCol.coerceIn(0, cols - 1)
         val existingOnHome = rawItems.firstOrNull { it is PlacedApp && it.componentKey == componentKey }
         val items = if (existingOnHome != null) rawItems.filterNot { it.id == existingOnHome.id } else rawItems
-        val nextPages = maxOf(pages, safePage + 1)
+        val nextPages = if (safePage >= 0) maxOf(pages, safePage + 1) else pages
 
         when (val occupant = HomeGridMath.itemAtCell(items, safePage, safeRow, safeCol)) {
             null -> {
@@ -520,13 +528,28 @@ class LauncherPreferences(context: Context) {
             HomeEditResult(updated, pages)
         }
 
-    suspend fun moveWidgetStack(stackId: String, deltaPage: Int, deltaRow: Int, deltaCol: Int) =
-        editHome { items, cols, rows, pages ->
-            val stack = items.firstOrNull { it.id == stackId } as? PlacedWidgetStack ?: return@editHome null
+    suspend fun moveWidgetStack(stackId: String, deltaPage: Int, deltaRow: Int, deltaCol: Int) {
+        dataStore.edit { prefs ->
+            val cols = prefs.gridCols()
+            val rows = prefs.homeRows()
+            val pages = (prefs[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, MAX_HOME_PAGES)
+            val leftMode = prefs.enumValue(Keys.LEFT_PAGE_MODE, LeftPageMode.NOTES)
+            val minPage = if (leftMode == LeftPageMode.EXTRA_HOME_PAGE) MIN_HOME_PAGE else 0
+            val items = resolveHomeItems(prefs, cols, rows)
+            val stack = items.firstOrNull { it.id == stackId } as? PlacedWidgetStack ?: return@edit
+
             if (deltaPage != 0) {
-                val targetPage = (stack.page + deltaPage).coerceIn(0, MAX_HOME_PAGES - 1)
+                val targetPage = (stack.page + deltaPage).coerceIn(minPage, MAX_HOME_PAGES - 1)
+                if (targetPage == stack.page) return@edit
                 val slot = HomeGridMath.findFirstFreeSlot(
-                    items, targetPage, stack.spanCols, stack.spanRows, cols, rows, maxOf(pages, targetPage + 1), stack.id,
+                    items = items,
+                    preferredPage = targetPage,
+                    spanCols = stack.spanCols,
+                    spanRows = stack.spanRows,
+                    gridCols = cols,
+                    gridRows = rows,
+                    pageCount = maxOf(pages, targetPage + 1),
+                    ignoreId = stack.id,
                 )
                 val updated = items.map {
                     if (it.id == stackId && it is PlacedWidgetStack) {
@@ -535,19 +558,22 @@ class LauncherPreferences(context: Context) {
                         it
                     }
                 }
-                return@editHome HomeEditResult(updated, maxOf(pages, slot.page + 1))
+                val nextPages = if (slot.page >= 0) maxOf(pages, slot.page + 1) else pages
+                saveHomeItems(prefs, updated, nextPages)
+                return@edit
             }
 
             val newRow = (stack.row + deltaRow).coerceIn(0, (rows - stack.spanRows).coerceAtLeast(0))
             val newCol = (stack.col + deltaCol).coerceIn(0, (cols - stack.spanCols).coerceAtLeast(0))
             if (!HomeGridMath.isAreaFree(items, stack.page, newRow, newCol, stack.spanCols, stack.spanRows, cols, rows, stack.id)) {
-                return@editHome null
+                return@edit
             }
             val updated = items.map {
                 if (it.id == stackId && it is PlacedWidgetStack) it.copy(row = newRow, col = newCol) else it
             }
-            HomeEditResult(updated, pages)
+            saveHomeItems(prefs, updated, pages)
         }
+    }
 
     // --- Pastas e Ordem Personalizada na Gaveta ---
 
@@ -618,6 +644,132 @@ class LauncherPreferences(context: Context) {
             }
             prefs[Keys.DRAWER_CUSTOM_ORDER_JSON] = encodeStringList(list)
             prefs[Keys.DRAWER_SORT_MODE] = DrawerSortMode.CUSTOM.name
+        }
+    }
+
+    // --- Bloco de Notas & Tarefas (Painel esquerdo) ---
+
+    suspend fun createNote(title: String = "", content: String = ""): String {
+        val newId = UUID.randomUUID().toString()
+        dataStore.edit { prefs ->
+            val list = parseNotes(prefs[Keys.NOTES_JSON]).toMutableList()
+            list.add(
+                0,
+                QuickNote(
+                    id = newId,
+                    title = title.trim(),
+                    content = content,
+                    tasks = emptyList(),
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+            prefs[Keys.NOTES_JSON] = encodeNotes(list)
+        }
+        return newId
+    }
+
+    suspend fun updateNote(noteId: String, title: String, content: String) {
+        dataStore.edit { prefs ->
+            val list = parseNotes(prefs[Keys.NOTES_JSON]).map { note ->
+                if (note.id == noteId) {
+                    note.copy(
+                        title = title,
+                        content = content,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                } else {
+                    note
+                }
+            }
+            prefs[Keys.NOTES_JSON] = encodeNotes(list)
+        }
+    }
+
+    suspend fun toggleNotePin(noteId: String) {
+        dataStore.edit { prefs ->
+            val list = parseNotes(prefs[Keys.NOTES_JSON]).map { note ->
+                if (note.id == noteId) note.copy(pinned = !note.pinned) else note
+            }
+            prefs[Keys.NOTES_JSON] = encodeNotes(list)
+        }
+    }
+
+    suspend fun deleteNote(noteId: String) {
+        dataStore.edit { prefs ->
+            val list = parseNotes(prefs[Keys.NOTES_JSON]).filterNot { it.id == noteId }
+            prefs[Keys.NOTES_JSON] = encodeNotes(list)
+        }
+    }
+
+    suspend fun addTaskToNote(noteId: String, text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        dataStore.edit { prefs ->
+            val list = parseNotes(prefs[Keys.NOTES_JSON]).map { note ->
+                if (note.id == noteId) {
+                    note.copy(
+                        tasks = note.tasks + NoteTask(
+                            id = UUID.randomUUID().toString(),
+                            text = trimmed,
+                            done = false,
+                        ),
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                } else {
+                    note
+                }
+            }
+            prefs[Keys.NOTES_JSON] = encodeNotes(list)
+        }
+    }
+
+    suspend fun toggleNoteTask(noteId: String, taskId: String) {
+        dataStore.edit { prefs ->
+            val list = parseNotes(prefs[Keys.NOTES_JSON]).map { note ->
+                if (note.id == noteId) {
+                    note.copy(
+                        tasks = note.tasks.map { t ->
+                            if (t.id == taskId) t.copy(done = !t.done) else t
+                        },
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                } else {
+                    note
+                }
+            }
+            prefs[Keys.NOTES_JSON] = encodeNotes(list)
+        }
+    }
+
+    suspend fun deleteNoteTask(noteId: String, taskId: String) {
+        dataStore.edit { prefs ->
+            val list = parseNotes(prefs[Keys.NOTES_JSON]).map { note ->
+                if (note.id == noteId) {
+                    note.copy(
+                        tasks = note.tasks.filterNot { it.id == taskId },
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                } else {
+                    note
+                }
+            }
+            prefs[Keys.NOTES_JSON] = encodeNotes(list)
+        }
+    }
+
+    suspend fun clearCompletedTasks(noteId: String) {
+        dataStore.edit { prefs ->
+            val list = parseNotes(prefs[Keys.NOTES_JSON]).map { note ->
+                if (note.id == noteId) {
+                    note.copy(
+                        tasks = note.tasks.filterNot { it.done },
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                } else {
+                    note
+                }
+            }
+            prefs[Keys.NOTES_JSON] = encodeNotes(list)
         }
     }
 
@@ -718,7 +870,7 @@ class LauncherPreferences(context: Context) {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val id = obj.optString("id").ifBlank { UUID.randomUUID().toString() }
-                    val page = obj.optInt("page", 0).coerceIn(0, MAX_HOME_PAGES - 1)
+                    val page = obj.optInt("page", 0).coerceIn(MIN_HOME_PAGE, MAX_HOME_PAGES - 1)
                     val row = obj.optInt("row", 0).coerceAtLeast(0)
                     val col = obj.optInt("col", 0).coerceAtLeast(0)
                     when (obj.optString("type")) {
@@ -805,6 +957,69 @@ class LauncherPreferences(context: Context) {
         return arr.toString()
     }
 
+    private fun parseNotes(json: String?): List<QuickNote> {
+        if (json.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val tasksArr = obj.optJSONArray("tasks")
+                    val tasks = buildList {
+                        if (tasksArr != null) {
+                            for (k in 0 until tasksArr.length()) {
+                                val tObj = tasksArr.optJSONObject(k) ?: continue
+                                val tId = tObj.optString("id").ifBlank { UUID.randomUUID().toString() }
+                                val tText = tObj.optString("text")
+                                if (tText.isNotBlank()) {
+                                    add(NoteTask(id = tId, text = tText, done = tObj.optBoolean("done", false)))
+                                }
+                            }
+                        }
+                    }
+                    add(
+                        QuickNote(
+                            id = id,
+                            title = obj.optString("title", ""),
+                            content = obj.optString("content", ""),
+                            tasks = tasks,
+                            updatedAt = obj.optLong("updatedAt", 0L),
+                            pinned = obj.optBoolean("pinned", false),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeNotes(notes: List<QuickNote>): String {
+        val arr = JSONArray()
+        for (note in notes) {
+            val tasksArr = JSONArray()
+            for (task in note.tasks) {
+                tasksArr.put(
+                    JSONObject().apply {
+                        put("id", task.id)
+                        put("text", task.text)
+                        put("done", task.done)
+                    },
+                )
+            }
+            arr.put(
+                JSONObject().apply {
+                    put("id", note.id)
+                    put("title", note.title)
+                    put("content", note.content)
+                    put("tasks", tasksArr)
+                    put("updatedAt", note.updatedAt)
+                    put("pinned", note.pinned)
+                },
+            )
+        }
+        return arr.toString()
+    }
+
     private fun parseStringList(json: String?): List<String> {
         if (json.isNullOrBlank()) return emptyList()
         return runCatching { JSONArray(json).toStringList() }.getOrDefault(emptyList())
@@ -822,5 +1037,6 @@ class LauncherPreferences(context: Context) {
     companion object {
         const val MAX_DOCK_APPS = 5
         const val MAX_HOME_PAGES = 7
+        const val MIN_HOME_PAGE = -1
     }
 }

@@ -3,6 +3,7 @@ package com.fbarcellos.foxlauncher.ui.settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -44,7 +45,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.fbarcellos.foxlauncher.BuildConfig
@@ -57,11 +57,11 @@ import com.fbarcellos.foxlauncher.data.model.ColorSource
 import com.fbarcellos.foxlauncher.data.model.DrawerMode
 import com.fbarcellos.foxlauncher.data.model.DrawerSortMode
 import com.fbarcellos.foxlauncher.data.model.LauncherSettings
+import com.fbarcellos.foxlauncher.data.model.LeftPageMode
 import com.fbarcellos.foxlauncher.data.model.SearchBarPosition
 import com.fbarcellos.foxlauncher.data.model.ThemeMode
 import com.fbarcellos.foxlauncher.data.model.UpdateCheckResult
 import com.fbarcellos.foxlauncher.ui.components.SquircleAppIcon
-import com.fbarcellos.foxlauncher.ui.theme.FoxOrange
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -91,6 +91,7 @@ fun SettingsSheet(
     onShowClockChange: (Boolean) -> Unit,
     onEnableBlurChange: (Boolean) -> Unit,
     onShowHomeLabelsChange: (Boolean) -> Unit,
+    onLeftPageModeChange: (LeftPageMode) -> Unit,
     onAutoCheckUpdatesChange: (Boolean) -> Unit,
     onUnhideApp: (AppInfo) -> Unit,
     onCheckUpdatesNow: () -> Unit,
@@ -122,6 +123,11 @@ fun SettingsSheet(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background.copy(alpha = 0.96f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
@@ -177,8 +183,8 @@ fun SettingsSheet(
                     Button(
                         onClick = onOpenDefaultLauncherSettings,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = FoxOrange,
-                            contentColor = Color.White,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
                         ),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -200,7 +206,7 @@ fun SettingsSheet(
                         Text(
                             text = "Nova versão ${updateState.release.tagName} disponível!",
                             style = MaterialTheme.typography.titleMedium,
-                            color = FoxOrange,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                         if (updateState.release.releaseNotes.isNotBlank()) {
                             Spacer(modifier = Modifier.height(4.dp))
@@ -218,7 +224,10 @@ fun SettingsSheet(
                                     updateState.release.apkDownloadUrl ?: updateState.release.htmlUrl,
                                 )
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = FoxOrange, contentColor = Color.White),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(
@@ -391,6 +400,11 @@ fun SettingsSheet(
                         onClick = { onColorSourceChange(ColorSource.FOX_ORANGE) },
                         label = { Text("Laranja Fox") },
                     )
+                    FilterChip(
+                        selected = settings.colorSource == ColorSource.AMORZINHO_BLUE,
+                        onClick = { onColorSourceChange(ColorSource.AMORZINHO_BLUE) },
+                        label = { Text("Amorzinho 💙") },
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -498,6 +512,28 @@ fun SettingsSheet(
 
             // Tela Inicial, Páginas e Widgets
             SettingsCard(title = "Tela Inicial, Páginas e Widgets") {
+                SectionSubLabel("Página à esquerda (deslizar para a direita na Home)")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.leftPageMode == LeftPageMode.NOTES,
+                        onClick = { onLeftPageModeChange(LeftPageMode.NOTES) },
+                        label = { Text("Bloco de notas") },
+                    )
+                    FilterChip(
+                        selected = settings.leftPageMode == LeftPageMode.EXTRA_HOME_PAGE,
+                        onClick = { onLeftPageModeChange(LeftPageMode.EXTRA_HOME_PAGE) },
+                        label = { Text("Página extra") },
+                    )
+                    FilterChip(
+                        selected = settings.leftPageMode == LeftPageMode.OFF,
+                        onClick = { onLeftPageModeChange(LeftPageMode.OFF) },
+                        label = { Text("Desativado") },
+                    )
+                }
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                )
                 ToggleRow(
                     title = "Relógio na página principal",
                     subtitle = "Mostra hora e data limpas no topo da Página 1",
@@ -725,7 +761,8 @@ private fun SettingsCard(
 ) {
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {

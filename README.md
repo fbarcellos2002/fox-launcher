@@ -10,7 +10,10 @@ Um launcher Android minimalista, extremamente leve, sem anúncios e focado em ba
   - **Segure e arraste direto da Gaveta de Apps para a Tela Inicial** (a gaveta recolhe automaticamente revelando a Home sob o seu dedo).
   - Solte um app em cima de outro para **criar uma pasta automaticamente**, arraste para as bordas para trocar/criar página, solte no Dock ou na barra superior para remover.
 - **Atalhos rápidos (*App Shortcuts*):** segure qualquer app para ver e executar os atalhos nativos do Android (ex.: *Selfie*, *Wi-Fi*, conversas) direto no menu contextual.
-- **Pilhas de Widgets (*Widget Stacks*) e redimensionamento:** adicione widgets nativos (`AppWidgetHost`), empilhe vários widgets no mesmo espaço deslizando lateralmente e ajuste largura/altura em células pelas alças visuais.
+- **Painel à esquerda configurável (Bloco de Notas & Tarefas ou Página Extra):**
+  - **Bloco de Notas & Tarefas:** hub rápido para alternar/criar notas, texto livre **sem limite de caracteres** com salvamento automático, **lista de tarefas (checklist)** integrada, além de exportar em **Texto (`.txt`)**, **Documento (`.doc`)**, **PDF (`.pdf`)** e **Imprimir** nativamente.
+  - **Página Extra à esquerda:** transforme o lado esquerdo em mais uma página livre da Tela Inicial (para apps, pastas e widgets) ou desative completamente.
+- **Pilhas de Widgets (*Widget Stacks*) arrastáveis e redimensionáveis:** adicione widgets nativos (`AppWidgetHost`), segure qualquer widget para arrastá-lo livremente pela grade e entre páginas, empilhe vários widgets deslizando lateralmente e ajuste largura/altura pelas alças visuais.
 - **Gaveta de apps estilo One UI:**
   - Alterne entre **Gaveta Vertical contínua** e **Gaveta Horizontal Paginada**.
   - **Barra de busca no rodapé** (alcance fácil com uma mão) ou no topo.
@@ -19,7 +22,7 @@ Um launcher Android minimalista, extremamente leve, sem anúncios e focado em ba
 - **Badges de notificação:** bolinha ou contador numérico nos ícones e pastas (via serviço opcional de acesso a notificações).
 - **Duplo toque para bloquear a tela:** dois toques em espaço livre da Home desligam a tela preservando o desbloqueio biométrico (via serviço opcional de acessibilidade).
 - **Material You, Ícones Temáticos e Icon Packs:**
-  - Cores dinâmicas do papel de parede ou paleta **Laranja Fox**, nos modos Sistema, Claro, Escuro e **AMOLED puro**.
+  - Cores dinâmicas do papel de parede, paleta **Laranja Fox** ou paleta **Amorzinho 💙** (tons de azul), nos modos Sistema, Claro, Escuro e **AMOLED puro**.
   - **Ícones temáticos (*Material You*)** na Tela Inicial e Dock.
   - Suporte a **Icon Packs da Play Store** (padrão ADW / Nova / Apex / Go).
 - **Atualizações via GitHub Releases:** verificador leve integrado que avisa quando sai uma nova release aqui no repositório e abre o download direto do `.apk`.

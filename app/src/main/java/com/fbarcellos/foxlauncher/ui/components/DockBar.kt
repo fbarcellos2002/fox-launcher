@@ -31,7 +31,6 @@ import com.fbarcellos.foxlauncher.data.IconMemoryCache
 import com.fbarcellos.foxlauncher.data.LauncherPreferences
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 import com.fbarcellos.foxlauncher.data.model.BadgeStyle
-import com.fbarcellos.foxlauncher.ui.theme.FoxOrange
 
 @Composable
 fun DockBar(
@@ -59,7 +58,7 @@ fun DockBar(
         !isDraggingFromDock &&
         dockApps.size < LauncherPreferences.MAX_DOCK_APPS
 
-    val dividerColor = if (isDropHighlighted) FoxOrange else Color.White.copy(alpha = 0.22f)
+    val dividerColor = if (isDropHighlighted) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.22f)
     val dividerHeight = if (isDropHighlighted) 1.5.dp else 0.75.dp
 
     Column(
@@ -107,8 +106,8 @@ fun DockBar(
                                 .then(
                                     if (isHoveredTarget) {
                                         Modifier
-                                            .background(FoxOrange.copy(alpha = 0.22f))
-                                            .border(1.8.dp, FoxOrange, SquircleShape)
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
+                                            .border(1.8.dp, MaterialTheme.colorScheme.primary, SquircleShape)
                                     } else {
                                         Modifier
                                     },
@@ -152,11 +151,11 @@ fun DockBar(
                                 .size(52.dp)
                                 .clip(SquircleShape)
                                 .background(
-                                    if (isHoveredAdd) FoxOrange.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.12f),
+                                    if (isHoveredAdd) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.12f),
                                 )
                                 .border(
                                     width = if (isHoveredAdd) 1.8.dp else 1.dp,
-                                    color = if (isHoveredAdd) FoxOrange else Color.White.copy(alpha = 0.35f),
+                                    color = if (isHoveredAdd) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.35f),
                                     shape = SquircleShape,
                                 ),
                             contentAlignment = Alignment.Center,

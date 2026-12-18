@@ -63,6 +63,32 @@ fun DragPreviewOverlay(
             .scale(1.12f),
     ) {
         when (activeDrag) {
+            is DragPayload.FromHomeWidget -> {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_widgets),
+                            contentDescription = "Movendo widget",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = "Widget ${activeDrag.stack.spanCols}x${activeDrag.stack.spanRows}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                }
+            }
+
             is DragPayload.FromHomeFolder -> {
                 FolderIconTile(
                     folderId = activeDrag.item.id,
@@ -205,6 +231,7 @@ private fun QuickMenuTile(
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = modifier
             .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick),

@@ -2,8 +2,10 @@ package com.fbarcellos.foxlauncher.ui.drawer
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,7 +70,6 @@ import com.fbarcellos.foxlauncher.data.model.LauncherSettings
 import com.fbarcellos.foxlauncher.data.model.SearchBarPosition
 import com.fbarcellos.foxlauncher.ui.components.AppIconTile
 import com.fbarcellos.foxlauncher.ui.components.FolderIconTile
-import com.fbarcellos.foxlauncher.ui.theme.FoxOrange
 import kotlinx.coroutines.launch
 import java.text.Normalizer
 
@@ -233,7 +234,18 @@ fun AppDrawerSheet(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .alpha(if (isDraggingToHome) 0f else 1f),
+            .alpha(if (isDraggingToHome) 0f else 1f)
+            .then(
+                if (!isDraggingToHome) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         Column(
             modifier = Modifier
@@ -403,7 +415,7 @@ fun AppDrawerSheet(
                     activeLetterBubble?.let { letter ->
                         Surface(
                             shape = CircleShape,
-                            color = FoxOrange,
+                            color = MaterialTheme.colorScheme.primary,
                             shadowElevation = 6.dp,
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
@@ -413,7 +425,7 @@ fun AppDrawerSheet(
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
                                     text = letter.toString(),
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                     fontSize = 24.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -478,7 +490,7 @@ fun AppDrawerSheet(
                                             .size(if (active) 8.dp else 6.dp)
                                             .clip(CircleShape)
                                             .background(
-                                                if (active) FoxOrange else Color.White.copy(alpha = 0.35f),
+                                                if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.35f),
                                             ),
                                     )
                                 }
@@ -637,7 +649,7 @@ private fun AlphabetFastScrollBar(
                 lineHeight = 11.sp,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                 color = when {
-                    isSelected -> FoxOrange
+                    isSelected -> MaterialTheme.colorScheme.primary
                     hasApps -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
                     else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
                 },

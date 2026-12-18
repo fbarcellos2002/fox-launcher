@@ -2,6 +2,7 @@ package com.fbarcellos.foxlauncher.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -9,6 +10,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -57,6 +59,44 @@ private val FoxLightColorScheme = lightColorScheme(
     surfaceVariant = Color(0xFFF3E2DA),
     onSurfaceVariant = Color(0xFF53443D),
     outline = Color(0xFF85736B),
+)
+
+private val AmorzinhoDarkColorScheme = darkColorScheme(
+    primary = Color(0xFF5CA4FF),
+    onPrimary = Color(0xFF001C3A),
+    primaryContainer = Color(0xFF0F3562),
+    onPrimaryContainer = Color(0xFFD5E6FF),
+    secondary = Color(0xFF9AC5F8),
+    onSecondary = Color(0xFF0B2A4A),
+    secondaryContainer = Color(0xFF1A3A5C),
+    onSecondaryContainer = Color(0xFFDCEBFF),
+    tertiary = Color(0xFF7DD3FC),
+    background = Color(0xFF0D131C),
+    onBackground = Color(0xFFEAF2FC),
+    surface = Color(0xFF131B26),
+    onSurface = Color(0xFFEAF2FC),
+    surfaceVariant = Color(0xFF1E2A3B),
+    onSurfaceVariant = Color(0xFFB8CCE6),
+    outline = Color(0xFF4F6685),
+)
+
+private val AmorzinhoLightColorScheme = lightColorScheme(
+    primary = Color(0xFF1D63DC),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFD6E6FF),
+    onPrimaryContainer = Color(0xFF001B3E),
+    secondary = Color(0xFF3E638E),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFDFEEFF),
+    onSecondaryContainer = Color(0xFF0A2442),
+    tertiary = Color(0xFF0284C7),
+    background = Color(0xFFF7FAFF),
+    onBackground = Color(0xFF121A26),
+    surface = Color(0xFFF0F6FF),
+    onSurface = Color(0xFF121A26),
+    surfaceVariant = Color(0xFFDFEBF9),
+    onSurfaceVariant = Color(0xFF3F5068),
+    outline = Color(0xFF7185A0),
 )
 
 private val FoxTypography = Typography(
@@ -111,12 +151,16 @@ fun FoxLauncherTheme(
         ThemeMode.DARK, ThemeMode.AMOLED -> true
     }
 
-    val baseScheme = when {
-        colorSource == ColorSource.DYNAMIC_MATERIAL_YOU && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val baseScheme = when (colorSource) {
+        ColorSource.DYNAMIC_MATERIAL_YOU -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            } else {
+                if (darkTheme) FoxDarkColorScheme else FoxLightColorScheme
+            }
         }
-        darkTheme -> FoxDarkColorScheme
-        else -> FoxLightColorScheme
+        ColorSource.FOX_ORANGE -> if (darkTheme) FoxDarkColorScheme else FoxLightColorScheme
+        ColorSource.AMORZINHO_BLUE -> if (darkTheme) AmorzinhoDarkColorScheme else AmorzinhoLightColorScheme
     }
 
     val finalScheme = if (themeMode == ThemeMode.AMOLED) {
@@ -132,6 +176,10 @@ fun FoxLauncherTheme(
     MaterialTheme(
         colorScheme = finalScheme,
         typography = FoxTypography,
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(
+            LocalContentColor provides finalScheme.onBackground,
+            content = content,
+        )
+    }
 }

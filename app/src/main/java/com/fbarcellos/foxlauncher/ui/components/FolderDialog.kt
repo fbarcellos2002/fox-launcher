@@ -152,6 +152,7 @@ fun FolderDialog(
             Surface(
                 shape = RoundedCornerShape(32.dp),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 tonalElevation = 6.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {

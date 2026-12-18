@@ -52,7 +52,6 @@ import androidx.compose.ui.unit.sp
 import com.fbarcellos.foxlauncher.data.IconMemoryCache
 import com.fbarcellos.foxlauncher.data.model.AppInfo
 import com.fbarcellos.foxlauncher.data.model.BadgeStyle
-import com.fbarcellos.foxlauncher.ui.theme.FoxOrange
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -152,6 +151,9 @@ fun NotificationBadge(
 ) {
     if (count <= 0 || style == BadgeStyle.OFF) return
 
+    val accentColor = MaterialTheme.colorScheme.primary
+    val onAccentColor = MaterialTheme.colorScheme.onPrimary
+
     when (style) {
         BadgeStyle.OFF -> Unit
         BadgeStyle.DOT -> {
@@ -159,7 +161,7 @@ fun NotificationBadge(
                 modifier = modifier
                     .size(11.dp)
                     .clip(CircleShape)
-                    .background(FoxOrange)
+                    .background(accentColor)
                     .border(1.5.dp, Color.White, CircleShape),
             )
         }
@@ -170,14 +172,14 @@ fun NotificationBadge(
                 modifier = modifier
                     .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(FoxOrange)
+                    .background(accentColor)
                     .border(1.2.dp, Color.White, RoundedCornerShape(50))
                     .padding(horizontal = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label,
-                    color = Color.White,
+                    color = onAccentColor,
                     fontSize = 10.sp,
                     lineHeight = 11.sp,
                     fontWeight = FontWeight.Bold,
