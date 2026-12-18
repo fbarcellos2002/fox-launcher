@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -54,6 +55,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -200,7 +202,8 @@ fun HomeScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding(),
+                .statusBarsPadding()
+                .displayCutoutPadding(),
         ) {
             // Barra superior dinâmica: Zona de remover ao arrastar / Modo edição de widgets / Badge de update
             when {
@@ -467,7 +470,13 @@ fun HomeScreen(
                             val density = LocalDensity.current
                             val cellWPx = with(density) { cellW.toPx() }
                             val cellHPx = with(density) { cellH.toPx() }
-                            val iconSize = if (cols >= 5) 48.dp else 54.dp
+                            val showLabelsNow = settings.showAppLabelsOnHome && cellH >= 64.dp
+                            val minCellSide = minOf(cellW, cellH)
+                            val iconSize = if (showLabelsNow) {
+                                (minCellSide * 0.58f).coerceIn(32.dp, 56.dp)
+                            } else {
+                                (minCellSide * 0.68f).coerceIn(34.dp, 60.dp)
+                            }
 
                             // Guia discreto de alinhamento durante o arrasto (sem quadrados nas células vazias)
                             if (dragController.isDragging && pagerIndex == pagerState.currentPage) {
@@ -599,7 +608,7 @@ fun HomeScreen(
                                                 onClick = { onAppClick(app) },
                                                 onLongClick = { onHomeAppLongClick(app) },
                                                 iconSize = iconSize,
-                                                showLabel = settings.showAppLabelsOnHome,
+                                                showLabel = showLabelsNow,
                                                 onWallpaper = true,
                                                 themed = settings.themedHomeIcons,
                                                 iconPackVersion = uiState.iconPackVersion,
@@ -623,8 +632,12 @@ fun HomeScreen(
                                     }
 
                                     is PlacedFolder -> {
-                                        val folderApps = item.appKeys.mapNotNull { uiState.appsByKey[it] }
-                                        val folderBadges = folderApps.sumOf { uiState.badgeCounts[it.packageName] ?: 0 }
+                                        val folderApps = remember(item.appKeys, uiState.appsByKey) {
+                                            item.appKeys.mapNotNull { uiState.appsByKey[it] }
+                                        }
+                                        val folderBadges = remember(folderApps, uiState.badgeCounts) {
+                                            folderApps.sumOf { uiState.badgeCounts[it.packageName] ?: 0 }
+                                        }
                                         FolderIconTile(
                                             folderId = item.id,
                                             folderName = item.name,
@@ -633,7 +646,7 @@ fun HomeScreen(
                                             onClick = { onFolderClick(item) },
                                             onLongClick = { onFolderLongClick(item) },
                                             iconSize = iconSize,
-                                            showLabel = settings.showAppLabelsOnHome,
+                                            showLabel = showLabelsNow,
                                             onWallpaper = true,
                                             themed = settings.themedHomeIcons,
                                             iconPackVersion = uiState.iconPackVersion,
@@ -796,12 +809,21 @@ fun HomeScreen(
     }
 }
 
+private val ClockTextShadow = Shadow(
+    color = Color.Black.copy(alpha = 0.55f),
+    offset = Offset(0f, 2f),
+    blurRadius = 8f,
+)
+
 @Composable
 private fun HomeClockHeader(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val config = LocalConfiguration.current
+    val isLandscapeOrLowHeight = config.screenWidthDp > config.screenHeightDp || config.screenHeightDp < 540
+    val isCompactPortrait = !isLandscapeOrLowHeight && (config.screenHeightDp < 700 || config.screenWidthDp < 360)
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     DisposableEffect(context) {
@@ -839,34 +861,62 @@ private fun HomeClockHeader(
         }
     }
 
-    val textShadow = Shadow(
-        color = Color.Black.copy(alpha = 0.55f),
-        offset = Offset(0f, 2f),
-        blurRadius = 8f,
-    )
-
     Box(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier
-                .clip(RoundedCornerShape(20.dp))
-                .clickable(onClick = onClick)
-                .padding(horizontal = 24.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = timeText,
-                style = MaterialTheme.typography.displayLarge.copy(shadow = textShadow),
-                color = Color.White,
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = dateText,
-                style = MaterialTheme.typography.titleMedium.copy(shadow = textShadow),
-                color = Color.White.copy(alpha = 0.90f),
-            )
+        if (isLandscapeOrLowHeight) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onClick)
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = timeText,
+                    style = MaterialTheme.typography.headlineMedium.copy(shadow = ClockTextShadow),
+                    fontWeight = FontWeight.Light,
+                    color = Color.White,
+                )
+                Text(
+                    text = "•",
+                    color = Color.White.copy(alpha = 0.7f),
+                )
+                Text(
+                    text = dateText,
+                    style = MaterialTheme.typography.bodyMedium.copy(shadow = ClockTextShadow),
+                    color = Color.White.copy(alpha = 0.90f),
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable(onClick = onClick)
+                    .padding(horizontal = 24.dp, vertical = if (isCompactPortrait) 2.dp else 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = timeText,
+                    style = MaterialTheme.typography.displayLarge.copy(
+                        fontSize = if (isCompactPortrait) 44.sp else 56.sp,
+                        lineHeight = if (isCompactPortrait) 48.sp else 62.sp,
+                        shadow = ClockTextShadow,
+                    ),
+                    color = Color.White,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = dateText,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = if (isCompactPortrait) 14.sp else 16.sp,
+                        shadow = ClockTextShadow,
+                    ),
+                    color = Color.White.copy(alpha = 0.90f),
+                )
+            }
         }
     }
 }

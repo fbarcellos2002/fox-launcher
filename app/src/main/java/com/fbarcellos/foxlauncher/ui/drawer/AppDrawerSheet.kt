@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -56,6 +57,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Velocity
@@ -156,6 +158,15 @@ fun AppDrawerSheet(
         }
         map
     }
+
+    val config = LocalConfiguration.current
+    val isLandscape = config.screenWidthDp > config.screenHeightDp
+    val effectiveGridColumns = if (isLandscape) {
+        (settings.gridColumns + 2).coerceAtMost(8)
+    } else {
+        settings.gridColumns
+    }
+    val effectiveDrawerRows = if (config.screenHeightDp < 520) 3 else settings.drawerRows
 
     val scrimAlpha = if (settings.enableBlur) 0.58f else 0.86f
     val showAlphaBar = settings.drawerMode == DrawerMode.VERTICAL &&
@@ -292,6 +303,7 @@ fun AppDrawerSheet(
                 }
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .displayCutoutPadding()
                 .imePadding()
                 .padding(horizontal = 14.dp),
         ) {
@@ -336,7 +348,7 @@ fun AppDrawerSheet(
                         }
                     } else {
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(settings.gridColumns),
+                            columns = GridCells.Fixed(effectiveGridColumns),
                             contentPadding = PaddingValues(top = 6.dp, bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -378,7 +390,7 @@ fun AppDrawerSheet(
                     Row(modifier = Modifier.fillMaxSize()) {
                         LazyVerticalGrid(
                             state = gridState,
-                            columns = GridCells.Fixed(settings.gridColumns),
+                            columns = GridCells.Fixed(effectiveGridColumns),
                             contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -449,7 +461,7 @@ fun AppDrawerSheet(
                     }
                 } else {
                     // Modo Horizontal Paginado estilo Samsung One UI Home
-                    val pageSize = (settings.gridColumns * settings.drawerRows).coerceAtLeast(12)
+                    val pageSize = (effectiveGridColumns * effectiveDrawerRows).coerceAtLeast(12)
                     val pages = remember(entries, pageSize) { entries.chunked(pageSize) }
                     val pagerState = rememberPagerState(pageCount = { pages.size.coerceAtLeast(1) })
 
@@ -462,7 +474,7 @@ fun AppDrawerSheet(
                         ) { pageIndex ->
                             val pageEntries = pages.getOrElse(pageIndex) { emptyList() }
                             LazyVerticalGrid(
-                                columns = GridCells.Fixed(settings.gridColumns),
+                                columns = GridCells.Fixed(effectiveGridColumns),
                                 contentPadding = PaddingValues(top = 4.dp, bottom = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),

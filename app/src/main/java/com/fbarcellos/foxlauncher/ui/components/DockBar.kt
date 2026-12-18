@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +25,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.fbarcellos.foxlauncher.R
@@ -54,6 +56,15 @@ fun DockBar(
     onDragCancelFromDock: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val config = LocalConfiguration.current
+    val isCompactHeight = config.screenHeightDp < 540
+    val dockIconSize = when {
+        isCompactHeight -> 38.dp
+        config.screenWidthDp < 360 -> 44.dp
+        else -> 52.dp
+    }
+    val dockVerticalPadding = if (isCompactHeight) 6.dp else 10.dp
+
     val showAddSlot = isDropHighlighted &&
         !isDraggingFromDock &&
         dockApps.size < LauncherPreferences.MAX_DOCK_APPS
@@ -66,10 +77,12 @@ fun DockBar(
             .fillMaxWidth()
             .navigationBarsPadding()
             .onGloballyPositioned { coords -> onBoundsChanged(coords.boundsInRoot()) },
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Linha bem fina separando a barra fixa inferior da página da Home
         Box(
             modifier = Modifier
+                .widthIn(max = 580.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .height(dividerHeight)
@@ -79,8 +92,9 @@ fun DockBar(
 
         Row(
             modifier = Modifier
+                .widthIn(max = 580.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = dockVerticalPadding),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -120,7 +134,7 @@ fun DockBar(
                                 iconCache = iconCache,
                                 onClick = { onAppClick(app) },
                                 onLongClick = { onAppLongClick(app) },
-                                iconSize = 52.dp,
+                                iconSize = dockIconSize,
                                 showLabel = false,
                                 onWallpaper = true,
                                 themed = themedIcons,
@@ -148,7 +162,7 @@ fun DockBar(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(52.dp)
+                                .size(dockIconSize)
                                 .clip(SquircleShape)
                                 .background(
                                     if (isHoveredAdd) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.12f),

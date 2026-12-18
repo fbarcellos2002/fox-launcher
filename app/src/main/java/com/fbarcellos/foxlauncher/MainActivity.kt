@@ -62,8 +62,8 @@ import com.fbarcellos.foxlauncher.ui.home.HomeScreen
 import com.fbarcellos.foxlauncher.ui.home.LauncherViewModel
 import com.fbarcellos.foxlauncher.ui.settings.SettingsSheet
 import com.fbarcellos.foxlauncher.ui.theme.FoxLauncherTheme
-import com.fbarcellos.foxlauncher.ui.wallpaper.HomeVideoWallpaperLayer
 import com.fbarcellos.foxlauncher.ui.wallpaper.WallpaperStudioSheet
+import com.fbarcellos.foxlauncher.wallpaper.WallpaperCropSpec
 import com.fbarcellos.foxlauncher.wallpaper.WallpaperHelper
 import com.fbarcellos.foxlauncher.wallpaper.WallpaperTarget
 import kotlinx.coroutines.Dispatchers
@@ -98,44 +98,27 @@ class MainActivity : ComponentActivity() {
 
     private var homeReturnSignal by mutableIntStateOf(0)
     private var permissionRefreshTick by mutableIntStateOf(0)
-    private var selectedWallpaperImageUri by mutableStateOf<Uri?>(null)
-    private var hasSavedVideoWallpaper by mutableStateOf(false)
-    private var videoWallpaperVersion by mutableIntStateOf(0)
+    private var pendingWallpaperPickTarget: WallpaperTarget = WallpaperTarget.HOME
+    private var lockWallpaperUri by mutableStateOf<Uri?>(null)
+    private var homeWallpaperUri by mutableStateOf<Uri?>(null)
+    private var lockWallpaperCrop by mutableStateOf(WallpaperCropSpec())
+    private var homeWallpaperCrop by mutableStateOf(WallpaperCropSpec())
+    private var savedWallpaperPreviewTick by mutableIntStateOf(0)
     private var isWallpaperBusy by mutableStateOf(false)
 
     private val pickWallpaperImageLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        if (result.resultCode == RESULT_OK) {
-            result.data?.data?.let { uri ->
-                selectedWallpaperImageUri = uri
-            }
-        }
-    }
-
-    private val pickWallpaperVideoLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
         val uri = result.data?.data
         if (result.resultCode == RESULT_OK && uri != null) {
-            lifecycleScope.launch {
-                isWallpaperBusy = true
-                val copied = WallpaperHelper.copyVideoWallpaper(this@MainActivity, uri)
-                isWallpaperBusy = false
-                if (copied) {
-                    hasSavedVideoWallpaper = true
-                    videoWallpaperVersion++
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Vídeo pronto! Escolha como aplicar abaixo.",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                } else {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Não foi possível preparar este vídeo.",
-                        Toast.LENGTH_SHORT,
-                    ).show()
+            when (pendingWallpaperPickTarget) {
+                WallpaperTarget.LOCK -> {
+                    lockWallpaperUri = uri
+                    lockWallpaperCrop = WallpaperCropSpec()
+                }
+                WallpaperTarget.HOME -> {
+                    homeWallpaperUri = uri
+                    homeWallpaperCrop = WallpaperCropSpec()
                 }
             }
         }
@@ -198,7 +181,7 @@ class MainActivity : ComponentActivity() {
 
         appWidgetManager = AppWidgetManager.getInstance(applicationContext)
         appWidgetHost = AppWidgetHost(applicationContext, APPWIDGET_HOST_ID)
-        hasSavedVideoWallpaper = WallpaperHelper.hasSavedVideoWallpaper(this)
+        WallpaperHelper.cleanupLegacyFiles(this)
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -441,14 +424,6 @@ class MainActivity : ComponentActivity() {
                             dragController.rootSizePx = Offset(sz.width.toFloat(), sz.height.toFloat())
                         },
                 ) {
-                    if (uiState.settings.homeVideoWallpaperEnabled && hasSavedVideoWallpaper) {
-                        HomeVideoWallpaperLayer(
-                            videoVersion = videoWallpaperVersion,
-                            shouldPlay = !hasOverlay,
-                            modifier = homeBlurModifier,
-                        )
-                    }
-
                     HomeScreen(
                         uiState = uiState,
                         pagerState = homePagerState,
@@ -696,65 +671,90 @@ class MainActivity : ComponentActivity() {
                         exit = slideOutVertically(targetOffsetY = { it / 5 }) + fadeOut(),
                     ) {
                         WallpaperStudioSheet(
-                            selectedImageUri = selectedWallpaperImageUri,
-                            hasSavedVideo = hasSavedVideoWallpaper,
-                            videoVersion = videoWallpaperVersion,
-                            homeVideoWallpaperEnabled = uiState.settings.homeVideoWallpaperEnabled,
+                            lockImageUri = lockWallpaperUri,
+                            homeImageUri = homeWallpaperUri,
+                            lockCrop = lockWallpaperCrop,
+                            homeCrop = homeWallpaperCrop,
+                            savedPreviewTick = savedWallpaperPreviewTick,
                             isBusy = isWallpaperBusy,
-                            onPickImage = ::launchImageWallpaperPicker,
-                            onApplyImage = { uri, target ->
+                            onPickImageFor = ::launchImageWallpaperPicker,
+                            onUpdateCrop = { target, crop ->
+                                when (target) {
+                                    WallpaperTarget.LOCK -> lockWallpaperCrop = crop
+                                    WallpaperTarget.HOME -> homeWallpaperCrop = crop
+                                }
+                            },
+                            onCopyImageToOther = { from ->
+                                when (from) {
+                                    WallpaperTarget.LOCK -> {
+                                        homeWallpaperUri = lockWallpaperUri
+                                        homeWallpaperCrop = lockWallpaperCrop
+                                    }
+                                    WallpaperTarget.HOME -> {
+                                        lockWallpaperUri = homeWallpaperUri
+                                        lockWallpaperCrop = homeWallpaperCrop
+                                    }
+                                }
+                            },
+                            onClearSelection = { target ->
+                                when (target) {
+                                    WallpaperTarget.LOCK -> {
+                                        lockWallpaperUri = null
+                                        lockWallpaperCrop = WallpaperCropSpec()
+                                    }
+                                    WallpaperTarget.HOME -> {
+                                        homeWallpaperUri = null
+                                        homeWallpaperCrop = WallpaperCropSpec()
+                                    }
+                                }
+                            },
+                            onSaveChanges = {
+                                val lockUri = lockWallpaperUri
+                                val homeUri = homeWallpaperUri
+                                val lockSpec = lockWallpaperCrop
+                                val homeSpec = homeWallpaperCrop
+                                if (lockUri == null && homeUri == null) return@WallpaperStudioSheet
                                 lifecycleScope.launch {
                                     isWallpaperBusy = true
-                                    val ok = WallpaperHelper.applyImageWallpaper(this@MainActivity, uri, target)
-                                    isWallpaperBusy = false
-                                    if (ok) {
-                                        if (target == WallpaperTarget.HOME || target == WallpaperTarget.BOTH) {
-                                            viewModel.setHomeVideoWallpaperEnabled(false)
-                                        }
-                                        val label = when (target) {
-                                            WallpaperTarget.HOME -> "Tela Inicial"
-                                            WallpaperTarget.LOCK -> "Tela de Bloqueio"
-                                            WallpaperTarget.BOTH -> "Tela Inicial e Bloqueio"
-                                        }
-                                        Toast.makeText(
+                                    var lockOk = true
+                                    var homeOk = true
+                                    if (lockUri != null) {
+                                        lockOk = WallpaperHelper.applyWallpaper(
                                             this@MainActivity,
-                                            "Papel de parede aplicado ($label)!",
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
+                                            lockUri,
+                                            WallpaperTarget.LOCK,
+                                            lockSpec,
+                                        )
+                                    }
+                                    if (homeUri != null) {
+                                        homeOk = WallpaperHelper.applyWallpaper(
+                                            this@MainActivity,
+                                            homeUri,
+                                            WallpaperTarget.HOME,
+                                            homeSpec,
+                                        )
+                                    }
+                                    isWallpaperBusy = false
+                                    savedWallpaperPreviewTick++
+                                    if (lockOk && homeOk) {
+                                        lockWallpaperUri = null
+                                        homeWallpaperUri = null
+                                        lockWallpaperCrop = WallpaperCropSpec()
+                                        homeWallpaperCrop = WallpaperCropSpec()
+                                        val msg = when {
+                                            lockUri != null && homeUri != null -> "Bloqueio e Tela Inicial atualizados!"
+                                            lockUri != null -> "Tela de Bloqueio atualizada!"
+                                            else -> "Tela Inicial atualizada!"
+                                        }
+                                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                                     } else {
                                         Toast.makeText(
                                             this@MainActivity,
-                                            "Não foi possível aplicar esta imagem.",
+                                            "Não foi possível aplicar uma das imagens.",
                                             Toast.LENGTH_SHORT,
                                         ).show()
                                     }
                                 }
-                            },
-                            onPickVideo = ::launchVideoWallpaperPicker,
-                            onApplyLiveVideoWallpaper = {
-                                viewModel.setHomeVideoWallpaperEnabled(false)
-                                if (!WallpaperHelper.openLiveWallpaperSetter(this@MainActivity)) {
-                                    viewModel.setHomeVideoWallpaperEnabled(true)
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        "Live Wallpaper indisponível no sistema — ativado direto no fundo da Home!",
-                                        Toast.LENGTH_LONG,
-                                    ).show()
-                                }
-                            },
-                            onToggleHomeVideoWallpaper = { enabled ->
-                                viewModel.setHomeVideoWallpaperEnabled(enabled)
-                            },
-                            onRemoveVideo = {
-                                viewModel.setHomeVideoWallpaperEnabled(false)
-                                WallpaperHelper.removeSavedVideoWallpaper(this@MainActivity)
-                                hasSavedVideoWallpaper = false
-                                videoWallpaperVersion++
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "Vídeo removido.",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
                             },
                             onOpenSystemPickerFallback = {
                                 SystemActions.openWallpaperPicker(this@MainActivity)
@@ -928,23 +928,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun launchImageWallpaperPicker() {
+    private fun launchImageWallpaperPicker(target: WallpaperTarget) {
+        pendingWallpaperPickTarget = target
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "image/*"
         }
         runCatching { pickWallpaperImageLauncher.launch(intent) }.onFailure {
             Toast.makeText(this, "Nenhum seletor de imagens disponível.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun launchVideoWallpaperPicker() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "video/*"
-        }
-        runCatching { pickWallpaperVideoLauncher.launch(intent) }.onFailure {
-            Toast.makeText(this, "Nenhum seletor de vídeos disponível.", Toast.LENGTH_SHORT).show()
         }
     }
 

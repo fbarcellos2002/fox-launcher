@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -174,11 +175,17 @@ fun NotesSidePage(
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .imePadding()
             .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+    Column(
+        modifier = Modifier
+            .widthIn(max = 680.dp)
+            .fillMaxSize(),
     ) {
         // Cabeçalho com seletor independente Notas | Tarefas + botão criar do tipo ativo
         Surface(
@@ -243,6 +250,8 @@ fun NotesSidePage(
                     Text(
                         text = if (activeTab == SidePanelTab.NOTES) "Nota" else "Lista",
                         style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -306,6 +315,7 @@ fun NotesSidePage(
             )
         }
     }
+    }
 }
 
 @Composable
@@ -335,7 +345,10 @@ private fun TabPillButton(
             text = if (count > 0) "$label ($count)" else label,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
         )
     }
 }
@@ -549,10 +562,11 @@ private fun NotesTabContent(
 
                         Spacer(modifier = Modifier.height(12.dp))
 
+                        val minEditorHeight = if (LocalConfiguration.current.screenHeightDp < 540) 96.dp else 220.dp
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 240.dp),
+                                .heightIn(min = minEditorHeight),
                         ) {
                             if (contentDraft.isEmpty()) {
                                 Text(

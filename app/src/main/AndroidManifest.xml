@@ -48,8 +48,7 @@
             android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTask"
-            android:resizeableActivity="false"
-            android:screenOrientation="portrait"
+            android:resizeableActivity="true"
             android:stateNotNeeded="true"
             android:windowSoftInputMode="adjustResize">
 
@@ -91,20 +90,6 @@
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
-        </service>
-
-        <!-- Live Wallpaper nativo para papel de parede em vídeo sem som (Tela Inicial e Bloqueio) -->
-        <service
-            android:name=".wallpaper.FoxVideoWallpaperService"
-            android:exported="true"
-            android:label="@string/video_wallpaper_label"
-            android:permission="android.permission.BIND_WALLPAPER">
-            <intent-filter>
-                <action android:name="android.service.wallpaper.WallpaperService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.service.wallpaper"
-                android:resource="@xml/fox_video_wallpaper" />
         </service>
     </application>
 

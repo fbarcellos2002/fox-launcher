@@ -1,135 +1,189 @@
 package com.fbarcellos.foxlauncher.wallpaper
 
 import android.app.WallpaperManager
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.media.ExifInterface
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.view.WindowManager
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.math.max
+import java.io.FileOutputStream
 import kotlin.math.roundToInt
 
 enum class WallpaperTarget {
-    HOME,
     LOCK,
-    BOTH,
+    HOME,
 }
+
+@Immutable
+data class WallpaperCropSpec(
+    val scale: Float = 1f,
+    val offsetXFraction: Float = 0f,
+    val offsetYFraction: Float = 0f,
+)
 
 /**
  * Gerenciador próprio de papel de parede do Fox Launcher:
- * - Aplica fotos da galeria direto na Tela Inicial, Tela de Bloqueio ou Ambas (sem abrir loja de fabricante).
- * - Gerencia cópia local segura do vídeo sem som para Live Wallpaper nativo ou camada de vídeo da Home.
+ * - Recorte matemático exato (compartilhado entre preview e salvamento) com suporte a zoom e posição.
+ * - Aplica direto na Tela de Bloqueio e/ou Tela Inicial sem abrir lojas de fabricantes.
+ * - Mantém miniaturas compactas (~30 KB) para exibir o preview lado a lado do que já está aplicado.
  */
 object WallpaperHelper {
 
     private const val WALLPAPER_DIR = "wallpaper"
-    private const val VIDEO_FILE_NAME = "live_wallpaper.mp4"
+    private const val PREVIEW_LOCK_FILE = "preview_lock.jpg"
+    private const val PREVIEW_HOME_FILE = "preview_home.jpg"
+    private const val LEGACY_VIDEO_FILE = "live_wallpaper.mp4"
 
-    fun videoWallpaperFile(context: Context): File {
+    fun getScreenAspectRatio(context: Context): Float {
+        val (w, h) = getScreenDimensions(context)
+        return (w.toFloat() / h.toFloat()).coerceIn(0.35f, 0.75f)
+    }
+
+    fun cleanupLegacyFiles(context: Context) {
         val dir = File(context.applicationContext.filesDir, WALLPAPER_DIR)
-        if (!dir.exists()) dir.mkdirs()
-        return File(dir, VIDEO_FILE_NAME)
+        val legacy = File(dir, LEGACY_VIDEO_FILE)
+        if (legacy.exists()) runCatching { legacy.delete() }
     }
 
-    fun hasSavedVideoWallpaper(context: Context): Boolean {
-        val file = videoWallpaperFile(context)
-        return file.exists() && file.length() > 0L
-    }
+    /**
+     * Calcula o retângulo exato de recorte dentro do bitmap original, garantindo que o
+     * preview lado a lado seja fiel ao papel de parede aplicado.
+     */
+    fun computeCropRect(
+        srcW: Int,
+        srcH: Int,
+        targetAspect: Float,
+        crop: WallpaperCropSpec,
+    ): Rect {
+        if (srcW <= 0 || srcH <= 0) return Rect(0, 0, 1, 1)
+        val srcAspect = srcW.toFloat() / srcH.toFloat()
 
-    fun removeSavedVideoWallpaper(context: Context) {
-        val file = videoWallpaperFile(context)
-        if (file.exists()) runCatching { file.delete() }
-    }
-
-    suspend fun copyVideoWallpaper(context: Context, sourceUri: Uri): Boolean = withContext(Dispatchers.IO) {
-        runCatching {
-            val target = videoWallpaperFile(context)
-            val tmp = File(target.parentFile, "$VIDEO_FILE_NAME.tmp")
-            context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                tmp.outputStream().use { output ->
-                    input.copyTo(output, bufferSize = 64 * 1024)
-                }
-            } ?: return@withContext false
-
-            if (!tmp.exists() || tmp.length() == 0L) {
-                tmp.delete()
-                return@withContext false
-            }
-            if (target.exists()) target.delete()
-            tmp.renameTo(target)
-            target.setLastModified(System.currentTimeMillis())
-            true
-        }.getOrDefault(false)
-    }
-
-    suspend fun loadVideoThumbnail(context: Context): Bitmap? = withContext(Dispatchers.IO) {
-        val file = videoWallpaperFile(context)
-        if (!file.exists() || file.length() == 0L) return@withContext null
-        val retriever = MediaMetadataRetriever()
-        try {
-            retriever.setDataSource(file.absolutePath)
-            retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-        } catch (_: Exception) {
-            null
-        } finally {
-            runCatching { retriever.release() }
+        val baseW: Float
+        val baseH: Float
+        if (srcAspect > targetAspect) {
+            baseH = srcH.toFloat()
+            baseW = baseH * targetAspect
+        } else {
+            baseW = srcW.toFloat()
+            baseH = baseW / targetAspect
         }
+
+        val safeScale = crop.scale.coerceIn(1f, 3f)
+        val cropW = (baseW / safeScale).coerceIn(1f, srcW.toFloat())
+        val cropH = (baseH / safeScale).coerceIn(1f, srcH.toFloat())
+
+        val maxShiftX = ((srcW - cropW) / 2f).coerceAtLeast(0f)
+        val maxShiftY = ((srcH - cropH) / 2f).coerceAtLeast(0f)
+
+        val centerX = srcW / 2f - crop.offsetXFraction.coerceIn(-1f, 1f) * maxShiftX
+        val centerY = srcH / 2f - crop.offsetYFraction.coerceIn(-1f, 1f) * maxShiftY
+
+        val left = (centerX - cropW / 2f).roundToInt().coerceIn(0, (srcW - 1).coerceAtLeast(0))
+        val top = (centerY - cropH / 2f).roundToInt().coerceIn(0, (srcH - 1).coerceAtLeast(0))
+        val right = (left + cropW.roundToInt()).coerceIn(left + 1, srcW)
+        val bottom = (top + cropH.roundToInt()).coerceIn(top + 1, srcH)
+        return Rect(left, top, right, bottom)
     }
 
     suspend fun loadPreviewBitmap(context: Context, uri: Uri, maxSidePx: Int = 720): Bitmap? =
         withContext(Dispatchers.IO) {
-            decodeSampledRotatedBitmap(context, uri, maxSidePx, maxSidePx)
+            decodeSampledRotatedBitmap(context, uri, maxSidePx, maxSidePx, preferRgb565 = true)
         }
 
-    suspend fun applyImageWallpaper(
+    suspend fun loadSavedPreview(context: Context, target: WallpaperTarget): Bitmap? =
+        withContext(Dispatchers.IO) {
+            val file = previewFile(context, target)
+            if (!file.exists() || file.length() == 0L) return@withContext null
+            val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+            runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.getOrNull()
+        }
+
+    suspend fun applyWallpaper(
         context: Context,
         uri: Uri,
         target: WallpaperTarget,
+        crop: WallpaperCropSpec,
     ): Boolean = withContext(Dispatchers.IO) {
         var decoded: Bitmap? = null
         var cropped: Bitmap? = null
+        var scaled: Bitmap? = null
         try {
-            val wm = context.getSystemService(WindowManager::class.java)
-            val bounds = wm?.currentWindowMetrics?.bounds
-            val screenW = (bounds?.width() ?: 1080).coerceIn(480, 2160)
-            val screenH = (bounds?.height() ?: 2400).coerceIn(800, 3840)
+            val (screenW, screenH) = getScreenDimensions(context)
+            val aspect = screenW.toFloat() / screenH.toFloat()
 
-            decoded = decodeSampledRotatedBitmap(context, uri, screenW, screenH) ?: return@withContext false
-            cropped = centerCropBitmap(decoded, screenW, screenH)
+            // Decodifica com margem de resolução para manter nitidez mesmo com zoom de até 3x
+            val decodeMaxW = (screenW * crop.scale.coerceIn(1f, 2f)).roundToInt().coerceAtMost(2400)
+            val decodeMaxH = (screenH * crop.scale.coerceIn(1f, 2f)).roundToInt().coerceAtMost(3840)
 
-            val wallpaperManager = WallpaperManager.getInstance(context.applicationContext)
-            val flags = when (target) {
-                WallpaperTarget.HOME -> WallpaperManager.FLAG_SYSTEM
-                WallpaperTarget.LOCK -> WallpaperManager.FLAG_LOCK
-                WallpaperTarget.BOTH -> WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
+            decoded = decodeSampledRotatedBitmap(context, uri, decodeMaxW, decodeMaxH)
+                ?: return@withContext false
+
+            val rect = computeCropRect(decoded.width, decoded.height, aspect, crop)
+            cropped = Bitmap.createBitmap(decoded, rect.left, rect.top, rect.width(), rect.height())
+            scaled = if (cropped.width != screenW || cropped.height != screenH) {
+                Bitmap.createScaledBitmap(cropped, screenW, screenH, true)
+            } else {
+                cropped
             }
-            wallpaperManager.setBitmap(cropped, null, true, flags)
+
+            val flag = when (target) {
+                WallpaperTarget.LOCK -> WallpaperManager.FLAG_LOCK
+                WallpaperTarget.HOME -> WallpaperManager.FLAG_SYSTEM
+            }
+            WallpaperManager.getInstance(context.applicationContext)
+                .setBitmap(scaled, null, true, flag)
+
+            saveCompactPreview(context, target, scaled)
             true
         } catch (_: Exception) {
             false
         } finally {
+            if (scaled != null && scaled !== cropped && scaled !== decoded) scaled.recycle()
             if (cropped != null && cropped !== decoded) cropped.recycle()
             decoded?.recycle()
         }
     }
 
-    fun openLiveWallpaperSetter(context: Context): Boolean {
-        val component = ComponentName(context.applicationContext, FoxVideoWallpaperService::class.java)
-        val direct = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
-            putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, component)
-        }
-        if (runCatching { context.startActivity(direct) }.isSuccess) return true
+    private fun getScreenDimensions(context: Context): Pair<Int, Int> {
+        val wm = context.getSystemService(WindowManager::class.java)
+        val bounds = wm?.currentWindowMetrics?.bounds
+        val rawW = bounds?.width() ?: 1080
+        val rawH = bounds?.height() ?: 2400
+        // Sempre usa a proporção vertical nativa do aparelho para manter fidelidade mesmo se aberto em paisagem
+        val portraitW = minOf(rawW, rawH).coerceIn(480, 2160)
+        val portraitH = maxOf(rawW, rawH).coerceIn(800, 3840)
+        return portraitW to portraitH
+    }
 
-        val fallback = Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)
-        return runCatching { context.startActivity(fallback) }.isSuccess
+    private fun previewFile(context: Context, target: WallpaperTarget): File {
+        val dir = File(context.applicationContext.filesDir, WALLPAPER_DIR)
+        if (!dir.exists()) dir.mkdirs()
+        val name = if (target == WallpaperTarget.LOCK) PREVIEW_LOCK_FILE else PREVIEW_HOME_FILE
+        return File(dir, name)
+    }
+
+    private fun saveCompactPreview(context: Context, target: WallpaperTarget, source: Bitmap) {
+        runCatching {
+            val thumbW = 360
+            val thumbH = (thumbW * (source.height.toFloat() / source.width.toFloat()))
+                .roundToInt()
+                .coerceIn(480, 900)
+            val thumb = Bitmap.createScaledBitmap(source, thumbW, thumbH, true)
+            try {
+                FileOutputStream(previewFile(context, target)).use { out ->
+                    thumb.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                }
+            } finally {
+                if (thumb !== source) thumb.recycle()
+            }
+        }
     }
 
     private fun decodeSampledRotatedBitmap(
@@ -137,6 +191,7 @@ object WallpaperHelper {
         uri: Uri,
         reqWidth: Int,
         reqHeight: Int,
+        preferRgb565: Boolean = false,
     ): Bitmap? {
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -154,7 +209,7 @@ object WallpaperHelper {
 
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inPreferredConfig = if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
         }
         val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, decodeOpts)
@@ -181,23 +236,5 @@ object WallpaperHelper {
                 }
             } ?: 0
         }.getOrDefault(0)
-    }
-
-    private fun centerCropBitmap(source: Bitmap, targetW: Int, targetH: Int): Bitmap {
-        val scale = max(targetW.toFloat() / source.width, targetH.toFloat() / source.height)
-        val scaledW = (source.width * scale).roundToInt().coerceAtLeast(targetW)
-        val scaledH = (source.height * scale).roundToInt().coerceAtLeast(targetH)
-        val scaled = Bitmap.createScaledBitmap(source, scaledW, scaledH, true)
-        val cropX = ((scaledW - targetW) / 2).coerceAtLeast(0)
-        val cropY = ((scaledH - targetH) / 2).coerceAtLeast(0)
-        val cropped = Bitmap.createBitmap(
-            scaled,
-            cropX,
-            cropY,
-            targetW.coerceAtMost(scaled.width - cropX),
-            targetH.coerceAtMost(scaled.height - cropY),
-        )
-        if (scaled !== source && scaled !== cropped) scaled.recycle()
-        return cropped
     }
 }

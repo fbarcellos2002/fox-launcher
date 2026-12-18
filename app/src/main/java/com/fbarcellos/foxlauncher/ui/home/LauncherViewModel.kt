@@ -71,8 +71,49 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val iconPackVersionFlow = MutableStateFlow(0)
     private val updateStateFlow = MutableStateFlow<UpdateCheckResult>(UpdateCheckResult.Idle)
 
-    private data class CoreBundle(
+    private val ptBrCollator: Collator = Collator.getInstance(Locale.forLanguageTag("pt-BR")).apply {
+        strength = Collator.PRIMARY
+    }
+
+    private data class DrawerInputs(
+        val hiddenKeys: Set<String>,
+        val drawerFolders: List<com.fbarcellos.foxlauncher.data.model.DrawerFolder>,
+        val drawerCustomOrder: List<String>,
+    )
+
+    private data class DrawerProjection(
         val apps: List<AppInfo>,
+        val appsByKey: Map<String, AppInfo>,
+        val visibleApps: List<AppInfo>,
+        val hiddenApps: List<AppInfo>,
+        val drawerEntries: List<DrawerEntry>,
+    )
+
+    // Só recalcula a projeção da gaveta quando apps, pastas da gaveta, ocultos ou ordenação mudam —
+    // evitando reordenar apps ao digitar notas, marcar tarefas, mover widgets ou receber badges.
+    private val drawerProjectionFlow = combine(
+        installedAppsFlow,
+        preferences.settingsFlow.map { it.drawerSortMode }.distinctUntilChanged(),
+        preferences.layoutFlow.map {
+            DrawerInputs(it.hiddenKeys, it.drawerFolders, it.drawerCustomOrder)
+        }.distinctUntilChanged(),
+    ) { apps, sortMode, inputs ->
+        val appsByKey = apps.associateBy { it.componentKey }
+        val visibleApps = apps.filterNot { inputs.hiddenKeys.contains(it.componentKey) }
+        val hiddenList = apps.filter { inputs.hiddenKeys.contains(it.componentKey) }
+        val drawerEntries = buildDrawerEntries(
+            visibleApps = visibleApps,
+            appsByKey = appsByKey,
+            drawerFolders = inputs.drawerFolders,
+            drawerCustomOrder = inputs.drawerCustomOrder,
+            hiddenKeys = inputs.hiddenKeys,
+            sortMode = sortMode,
+        )
+        DrawerProjection(apps, appsByKey, visibleApps, hiddenList, drawerEntries)
+    }
+
+    private data class CoreBundle(
+        val projection: DrawerProjection,
         val settings: LauncherSettings,
         val layout: HomeLayoutState,
         val badges: Map<String, Int>,
@@ -80,13 +121,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     )
 
     private val coreBundleFlow = combine(
-        installedAppsFlow,
+        drawerProjectionFlow,
         preferences.settingsFlow,
         preferences.layoutFlow,
         FoxNotificationListenerService.badgeCounts,
         updateStateFlow,
-    ) { apps, settings, layout, badges, updateState ->
-        CoreBundle(apps, settings, layout, badges, updateState)
+    ) { projection, settings, layout, badges, updateState ->
+        CoreBundle(projection, settings, layout, badges, updateState)
     }
 
     val uiState: StateFlow<LauncherUiState> = combine(
@@ -94,35 +135,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         installedIconPacksFlow,
         iconPackVersionFlow,
     ) { core, iconPacks, packVersion ->
-        val apps = core.apps
-        val settings = core.settings
+        val projection = core.projection
         val layout = core.layout
-        val appsByKey = apps.associateBy { it.componentKey }
-        val hiddenKeys = layout.hiddenKeys
-
-        val visibleApps = apps.filterNot { hiddenKeys.contains(it.componentKey) }
-        val hiddenList = apps.filter { hiddenKeys.contains(it.componentKey) }
-        val dockApps = layout.dockKeys.mapNotNull { appsByKey[it] }
+        val dockApps = layout.dockKeys.mapNotNull { projection.appsByKey[it] }
         val homeFolders = layout.homeItems.filterIsInstance<PlacedFolder>()
         val hasWidgets = layout.homeItems.any { it is PlacedWidgetStack }
 
-        val drawerEntries = buildDrawerEntries(
-            visibleApps = visibleApps,
-            appsByKey = appsByKey,
-            layout = layout,
-            sortMode = settings.drawerSortMode,
-        )
-
         LauncherUiState(
-            installedApps = apps,
-            appsByKey = appsByKey,
-            visibleDrawerApps = visibleApps,
-            drawerEntries = drawerEntries,
-            hiddenApps = hiddenList,
+            installedApps = projection.apps,
+            appsByKey = projection.appsByKey,
+            visibleDrawerApps = projection.visibleApps,
+            drawerEntries = projection.drawerEntries,
+            hiddenApps = projection.hiddenApps,
             dockApps = dockApps,
             homeFolders = homeFolders,
             hasWidgets = hasWidgets,
-            settings = settings,
+            settings = core.settings,
             layout = layout,
             badgeCounts = core.badges,
             installedIconPacks = iconPacks,
@@ -145,13 +173,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private fun buildDrawerEntries(
         visibleApps: List<AppInfo>,
         appsByKey: Map<String, AppInfo>,
-        layout: HomeLayoutState,
+        drawerFolders: List<com.fbarcellos.foxlauncher.data.model.DrawerFolder>,
+        drawerCustomOrder: List<String>,
+        hiddenKeys: Set<String>,
         sortMode: DrawerSortMode,
     ): List<DrawerEntry> {
         val folderedKeys = HashSet<String>()
-        val folderEntries = layout.drawerFolders.mapNotNull { folder ->
+        val folderEntries = drawerFolders.mapNotNull { folder ->
             val resolved = folder.appKeys
-                .filterNot { layout.hiddenKeys.contains(it) }
+                .filterNot { hiddenKeys.contains(it) }
                 .mapNotNull { appsByKey[it] }
             resolved.forEach { folderedKeys.add(it.componentKey) }
             DrawerEntry.FolderEntry(folder = folder, apps = resolved)
@@ -163,11 +193,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         return when (sortMode) {
             DrawerSortMode.ALPHABETICAL -> {
-                val collator = Collator.getInstance(Locale.forLanguageTag("pt-BR")).apply {
-                    strength = Collator.PRIMARY
-                }
                 val sortedFolders = folderEntries.sortedWith { a, b ->
-                    collator.compare(a.sortLabel, b.sortLabel)
+                    ptBrCollator.compare(a.sortLabel, b.sortLabel)
                 }
                 sortedFolders + standaloneApps
             }
@@ -177,7 +204,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 val ordered = ArrayList<DrawerEntry>(allById.size)
                 val added = HashSet<String>(allById.size)
 
-                for (id in layout.drawerCustomOrder) {
+                for (id in drawerCustomOrder) {
                     val entry = allById[id]
                     if (entry != null && added.add(id)) {
                         ordered.add(entry)
@@ -282,7 +309,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setEnableBlur(enable: Boolean) = launch { preferences.setEnableBlur(enable) }
     fun setShowAppLabelsOnHome(show: Boolean) = launch { preferences.setShowAppLabelsOnHome(show) }
     fun setLeftPageMode(mode: LeftPageMode) = launch { preferences.setLeftPageMode(mode) }
-    fun setHomeVideoWallpaperEnabled(enabled: Boolean) = launch { preferences.setHomeVideoWallpaperEnabled(enabled) }
     fun setAutoCheckUpdates(enabled: Boolean) = launch { preferences.setAutoCheckUpdates(enabled) }
 
     // --- Bloco de Notas & Tarefas ---
@@ -438,14 +464,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         deltaBottom: Int,
     ) = launch {
         preferences.resizeWidgetStackEdge(stackId, deltaLeft, deltaTop, deltaRight, deltaBottom)
-    }
-
-    fun resizeWidgetStack(stackId: String, deltaCols: Int, deltaRows: Int) = launch {
-        preferences.resizeWidgetStack(stackId, deltaCols, deltaRows)
-    }
-
-    fun moveWidgetStack(stackId: String, deltaPage: Int, deltaRow: Int, deltaCol: Int) = launch {
-        preferences.moveWidgetStack(stackId, deltaPage, deltaRow, deltaCol)
     }
 
     fun onTrimMemory(level: Int) {

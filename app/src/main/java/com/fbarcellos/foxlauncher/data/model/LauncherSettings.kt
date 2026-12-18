@@ -62,6 +62,5 @@ data class LauncherSettings(
     val enableBlur: Boolean = true,
     val showAppLabelsOnHome: Boolean = true,
     val leftPageMode: LeftPageMode = LeftPageMode.NOTES,
-    val homeVideoWallpaperEnabled: Boolean = false,
     val autoCheckUpdates: Boolean = true,
 )

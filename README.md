@@ -14,7 +14,7 @@ Um launcher Android minimalista, extremamente leve, sem anúncios e focado em ba
   - **Bloco de Notas & Tarefas:** hub rápido para alternar/criar notas, texto livre **sem limite de caracteres** com salvamento automático, **lista de tarefas (checklist)** integrada, além de exportar em **Texto (`.txt`)**, **Documento (`.doc`)**, **PDF (`.pdf`)** e **Imprimir** nativamente.
   - **Página Extra à esquerda:** transforme o lado esquerdo em mais uma página livre da Tela Inicial (para apps, pastas e widgets) ou desative completamente.
 - **Pilhas de Widgets (*Widget Stacks*) arrastáveis e redimensionáveis pelas bordas:** adicione widgets nativos (`AppWidgetHost`), segure qualquer widget para arrastá-lo livremente pela grade e entre páginas, puxe qualquer uma das 4 bordas para esticar ou diminuir (com fechamento automático ao finalizar) e empilhe vários widgets deslizando lateralmente.
-- **Estúdio Próprio de Papel de Parede (Foto e Vídeo sem som):** escolha fotos direto da galeria para aplicar na **Tela Inicial**, **Tela de Bloqueio** ou **Ambas** (sem abrir lojas de temas de fabricantes) ou defina um **vídeo em movimento sem som** via Live Wallpaper nativo ou integrado à Home (pausando automaticamente ao apagar a tela ou trocar de app).
+- **Estúdio Próprio de Papel de Parede (Preview Lado a Lado):** compare **Tela de Bloqueio** e **Tela Inicial** lado a lado na proporção do aparelho, escolha fotos independentes (ou a mesma nas duas) direto da galeria sem abrir loja de temas de fabricante e ajuste posição (arrasto) e zoom ao vivo antes de salvar.
 - **Gaveta de apps estilo One UI:**
   - Alterne entre **Gaveta Vertical contínua** e **Gaveta Horizontal Paginada**.
   - **Barra de busca no rodapé** (alcance fácil com uma mão) ou no topo.
